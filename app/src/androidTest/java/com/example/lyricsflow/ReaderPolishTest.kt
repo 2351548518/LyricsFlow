@@ -148,7 +148,8 @@ class ReaderPolishTest {
                     MaterialTheme { Surface { PermissionSettings(s, graph) {} } }
                 }
             }
-            compose.onNodeWithText("自定义颜色").performScrollTo().performClick()
+            compose.onNodeWithTag("choices-薄荷").performScrollTo()
+            compose.onNodeWithTag("choice-自定义颜色").performScrollTo().assertIsDisplayed().performClick()
             compose.onNode(hasSetTextAction()).performTextReplacement("#12")
             compose.onNodeWithText("应用颜色").assertIsNotEnabled()
             assertEquals("", graph.state.value.prefs.overlayColor)

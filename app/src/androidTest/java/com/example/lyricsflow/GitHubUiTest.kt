@@ -76,6 +76,8 @@ class GitHubUiTest {
                 }
             }
             compose.waitUntil(15000) { !sync.state.value.busy }
+            compose.onNodeWithText("已登录 @qa-user").assertIsDisplayed()
+            capture("settings-signed-in")
             compose.onNodeWithText("预览并上传本机资料").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithText("连接 / 创建私有仓库").performScrollTo().performClick()
             compose.waitUntil(15000) { !sync.state.value.busy }

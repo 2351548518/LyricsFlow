@@ -432,7 +432,7 @@ class GitHubSyncTest {
             assertEquals("qa-user", sync.state.value.login)
             val restarted = GitHubSync(graph, GitHubApi(server), slot)
             assertEquals("qa-user", restarted.state.value.login)
-            assertTrue(restarted.state.value.message.contains("已登录 @qa-user"))
+            assertEquals("待连接私有仓库", restarted.state.value.message)
             assertFalse(restarted.state.value.connected)
             assertFalse(
                 context

@@ -1,48 +1,44 @@
 package com.example.lyricsflow.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.lyricsflow.core.*
 
-private val overlaySwatches =
+private val overlaySwatchRows =
     listOf(
+        "跟随主题" to "",
         "白色" to "#FFFFFF",
         "黑色" to "#000000",
         "暖金" to "#FFD479",
         "薄荷" to "#A8E6CF",
         "天蓝" to "#A8D8FF",
         "粉色" to "#FFC1D6",
-    )
+        "自定义颜色" to null,
+    ).chunked(4)
 
 @Composable
-private fun ColorPreview(color: Int) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf(Color(0xfff2f1ed), Color(0xff24292e)).forEach { background ->
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                color = background,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text("流动的歌词", color = Color(color), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("中文译文", Modifier.padding(top = 5.dp), color = Color(color), fontSize = 13.sp)
-                }
-            }
+private fun ColorPreview(color: Int, background: Color, showTranslation: Boolean) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = background,
+        contentColor = Color(color),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("流动的歌词", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            if (showTranslation) Text("中文译文", fontSize = 13.sp)
         }
     }
 }
@@ -50,43 +46,32 @@ private fun ColorPreview(color: Int) {
 @Composable
 internal fun OverlayColorSettings(s: ScreenState, graph: AppGraph) {
     var showPicker by remember { mutableStateOf(false) }
-    val themeColor =
+    val prefs = s.prefs
+    val theme =
         remember(s.overlayStyleRaw) {
             s.overlayStyleRaw
                 .takeIf { it.isNotBlank() }
-                ?.let { runCatching { ThemeSpec.from(it, "overlay").original.color }.getOrNull() }
+                ?.let { runCatching { ThemeSpec.from(it, "overlay") }.getOrNull() }
         }
-    val color = OverlayColors.resolve(s.prefs.overlayColor, themeColor)
-    Column(
-        Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("悬浮歌词颜色", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        FlowRow(
-            Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FlowChoiceChip("跟随主题", s.prefs.overlayColor.isBlank()) {
-                graph.preferences(s.prefs.copy(overlayColor = ""))
-            }
-            overlaySwatches.forEach { (label, hex) ->
-                FlowChoiceChip(label, s.prefs.overlayColor == hex) {
-                    graph.preferences(s.prefs.copy(overlayColor = hex))
+    val color = OverlayColors.resolve(prefs.overlayColor, theme?.original?.color)
+    val opacity = (prefs.overlayAlpha.takeIf { it.isFinite() } ?: .85f).coerceIn(0f, 1f)
+    val background = Color(theme?.backgroundColor?.toInt() ?: OverlayColors.defaultBackground)
+    val previewBackground =
+        background.copy(alpha = background.alpha * opacity).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
+    val custom = overlaySwatchRows.none { row -> row.any { it.second == prefs.overlayColor } }
+    SettingsSection("悬浮歌词颜色") {
+        Column {
+            overlaySwatchRows.forEach { row ->
+                val selected = row.indexOfFirst { (_, hex) -> hex == prefs.overlayColor || (hex == null && custom) }
+                FlowChoiceRow(row.map { it.first }, selected) { index ->
+                    val hex = row[index].second
+                    if (hex == null) showPicker = true
+                    else graph.preferences(prefs.copy(overlayColor = hex))
                 }
             }
         }
-        if (s.prefs.overlayColor.isNotBlank())
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    Modifier.size(24.dp)
-                        .background(Color(color), CircleShape)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                )
-                Text(s.prefs.overlayColor, fontSize = 12.sp)
-            }
-        FlowOutlinedButton(onClick = { showPicker = true }) { Text("自定义颜色") }
-        ColorPreview(color)
+        if (custom) Text(prefs.overlayColor, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ColorPreview(color, previewBackground, prefs.overlayTranslation)
     }
     if (showPicker) {
         var draft by remember { mutableStateOf("#%06X".format(color and 0xffffff)) }
@@ -100,7 +85,7 @@ internal fun OverlayColorSettings(s: ScreenState, graph: AppGraph) {
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ColorPreview(preview)
+                    ColorPreview(preview, previewBackground, prefs.overlayTranslation)
                     OutlinedTextField(
                         draft,
                         { draft = it },
@@ -130,7 +115,7 @@ internal fun OverlayColorSettings(s: ScreenState, graph: AppGraph) {
                 TextButton(
                     enabled = parsed != null,
                     onClick = {
-                        parsed?.let { graph.preferences(s.prefs.copy(overlayColor = it)) }
+                        parsed?.let { graph.preferences(prefs.copy(overlayColor = it)) }
                         showPicker = false
                     },
                 ) {

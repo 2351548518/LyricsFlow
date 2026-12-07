@@ -122,6 +122,7 @@ android build :app:assembleDebug -- :app:assembleDebugAndroidTest :app:testDebug
 | [验收记录](docs/android-qa/README.md) | 真机、模拟器、来源与数据验证证据 |
 | [主题 Schema](docs/lyricsflow.style.schema.json) | 声明式主题格式 |
 | [品牌资源](docs/branding/README.md) | SVG Logo、PNG 与 Android 图标 |
+| [v1.0.9 发行说明](docs/releases/v1.0.9.md) | 首页工具栏同排、设置布局统一、歌曲匹配与评论交互修复 |
 | [v1.0.8 发行说明](docs/releases/v1.0.8.md) | 紧凑悬浮歌词、设置界面精简与「我的」页面排序 |
 | [v1.0.7 发行说明](docs/releases/v1.0.7.md) | 词组对应、独立字号、模型容错与备份同步优化 |
 | [v1.0.6 发行说明](docs/releases/v1.0.6.md) | 罗马音补全与标注同步，评论按钮统一样式 |

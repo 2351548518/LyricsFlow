@@ -26,7 +26,7 @@ class SettingsRowsTest {
         compose.activityRule.scenario.onActivity {
             it.setContent {
                 MaterialTheme {
-                    Column(Modifier.width(305.dp)) {
+                    Column(Modifier.width(277.dp)) {
                         groups.forEach { labels ->
                             var selected by remember(labels) { mutableIntStateOf(0) }
                             FlowChoiceRow(labels, selected) { selected = it }
@@ -74,5 +74,46 @@ class SettingsRowsTest {
             assertEquals(field.left.value, save.left.value, .5f)
             assertEquals(field.right.value, save.right.value, .5f)
         } finally { graph.scope.cancel() }
+    }
+
+    @Test fun themeActionsShareTheCardWidthAndInvokeTheirOwnCallbacks() {
+        val graph = AppGraph(compose.activity.application)
+        val actions = mutableListOf<String>()
+        try {
+            compose.activityRule.scenario.onActivity {
+                it.setContent {
+                    MaterialTheme {
+                        Box(Modifier.width(305.dp)) {
+                            val state by graph.state.collectAsState()
+                            Appearance(
+                                s = state,
+                                graph = graph,
+                                style = null,
+                                import = { actions += "import" },
+                                export = { actions += "export" },
+                                apply = { actions += "reset" },
+                                background = {},
+                            )
+                        }
+                    }
+                }
+            }
+            val importButton = compose.onNodeWithText("导入并预览").performScrollTo()
+            val exportButton = compose.onNodeWithText("导出主题").performScrollTo()
+            val resetButton = compose.onNodeWithText("重置主题")
+            val primary = importButton.getUnclippedBoundsInRoot()
+            val export = exportButton.getUnclippedBoundsInRoot()
+            val reset = resetButton.getUnclippedBoundsInRoot()
+            assertEquals(primary.left.value, export.left.value, .5f)
+            assertEquals(primary.right.value, reset.right.value, .5f)
+            assertEquals(export.right.value - export.left.value, reset.right.value - reset.left.value, .5f)
+            assertEquals(export.top.value, reset.top.value, .5f)
+            importButton.performScrollTo().performClick()
+            exportButton.performScrollTo().performClick()
+            resetButton.performClick()
+            compose.runOnIdle { assertEquals(listOf("import", "export", "reset"), actions) }
+        } finally {
+            graph.scope.cancel()
+        }
     }
 }

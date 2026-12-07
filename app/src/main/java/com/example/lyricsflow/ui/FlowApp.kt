@@ -99,6 +99,7 @@ fun FlowApp(graph: AppGraph) {
     var pendingBackup by remember {
         mutableStateOf<Pair<List<Triple<String, String, String>>, JSONObject>?>(null)
     }
+    var restoringBackup by remember { mutableStateOf(false) }
     val style =
         remember(s.styleRaw) {
             s.styleRaw
@@ -343,7 +344,6 @@ fun FlowApp(graph: AppGraph) {
                                     graph,
                                     commentsTrack,
                                     commentsBinding,
-                                    { page = "home" },
                                 )
                             "my" ->
                                 MyScreen(
@@ -495,14 +495,21 @@ fun FlowApp(graph: AppGraph) {
                                     },
                                     valueRange = -10000f..10000f,
                                 )
-                                Row {
-                                    TextButton(onClick = { graph.setLyricOffset(s.delay - 100) }) {
-                                        Text("−100 ms")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val offsets = listOf(
+                                        "−100 ms" to (s.delay - 100),
+                                        "+100 ms" to (s.delay + 100),
+                                        "归零" to 0L,
+                                    )
+                                    for ((label, offset) in offsets) {
+                                        FlowOutlinedButton(
+                                            onClick = { graph.setLyricOffset(offset) },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(label, textAlign = TextAlign.Center)
+                                        }
                                     }
-                                    TextButton(onClick = { graph.setLyricOffset(s.delay + 100) }) {
-                                        Text("+100 ms")
-                                    }
-                                    TextButton(onClick = { graph.setLyricOffset(0) }) { Text("归零") }
                                 }
                             }
                         },
@@ -558,33 +565,42 @@ fun FlowApp(graph: AppGraph) {
             }
             pendingBackup?.let { backup ->
                 AlertDialog(
-                    onDismissRequest = { pendingBackup = null },
+                    onDismissRequest = { if (!restoringBackup) pendingBackup = null },
                     title = { Text("恢复本地备份？") },
                     text = {
-                        Text(
-                            "合并 ${backup.first.size} 项资料，同 ID 项将被覆盖。" +
-                                if (s.prefs.consent) "恢复后需重新授权在线翻译。" else "",
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "合并 ${backup.first.size} 项资料，同 ID 项将被覆盖。" +
+                                    if (s.prefs.consent) "恢复后需重新授权在线翻译。" else "",
+                            )
+                            if (restoringBackup) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                     },
                     confirmButton = {
                         TextButton(
+                            enabled = !restoringBackup,
                             onClick = {
+                                if (restoringBackup) return@TextButton
+                                restoringBackup = true
                                 scope.launch {
                                     try {
                                         restoreBackup(graph, backup)
                                         graph.message("备份已恢复")
                                         pendingBackup = null
                                     } catch (e: Exception) {
+                                        if (e is CancellationException) throw e
                                         report(e)
+                                    } finally {
+                                        restoringBackup = false
                                     }
                                 }
                             }
                         ) {
-                            Text("确认恢复")
+                            Text(if (restoringBackup) "正在恢复…" else "确认恢复")
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { pendingBackup = null }) { Text("取消") }
+                        TextButton(onClick = { pendingBackup = null }, enabled = !restoringBackup) { Text("取消") }
                     },
                 )
             }
@@ -859,15 +875,23 @@ private fun Home(
             Text("等待本机播放", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(24.dp))
             val context = LocalContext.current
-            Button(
-                onClick = {
-                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }
+            Column(
+                Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("授权读取播放状态")
+                FlowButton(
+                    onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("授权读取播放状态")
+                }
+                FlowOutlinedButton(onClick = search, modifier = Modifier.fillMaxWidth()) {
+                    Text("搜索歌曲与真实评论")
+                }
+                TextButton(onClick = { graph.preview() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("先看看预览 →")
+                }
             }
-            TextButton(onClick = search) { Text("搜索歌曲与真实评论") }
-            TextButton(onClick = { graph.preview() }) { Text("先看看预览 →") }
             Spacer(Modifier.height(20.dp))
         }
         return
@@ -897,6 +921,7 @@ private fun Home(
             }
         }
     val lyricPosition = remember(position, s.delay) { { position.value - s.delay } }
+    val showInlineMatch = !fullscreen && !s.busy && s.lyrics?.lines.isNullOrEmpty()
     LaunchedEffect(s.demo, s.playback) {
         if (s.demo && s.playback.playing && t.duration > 0) {
             snapshotFlow { position.value }.first { it >= t.duration }
@@ -966,7 +991,7 @@ private fun Home(
                                     textAlign = TextAlign.Center,
                                     color = LocalLyricInk.current.color,
                                 )
-                                if (!fullscreen) FlowOutlinedButton(onClick = search) { Text("歌曲匹配") }
+                                if (showInlineMatch) FlowOutlinedButton(onClick = search) { Text("歌曲匹配") }
                             }
                     }
                 }
@@ -1020,31 +1045,39 @@ private fun Home(
                             Text("在 ${s.requestedSource.label} 中匹配", fontSize = 12.sp)
                         }
                 }
-                Box(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = source,
+                        modifier = Modifier.semantics { contentDescription = "选择歌词来源 · ${s.source.label}" },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        TextButton(onClick = source, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Box(
-                                Modifier.size(5.dp)
-                                    .background(MaterialTheme.colorScheme.primary, CircleShape)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(s.source.label, fontSize = 12.sp)
-                        }
-                          IconButton(
+                        Box(Modifier.size(5.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (s.source == Provider.NETEASE) "网易云" else s.source.label,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    // Keep the actions together when the source selector needs its own line.
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
                             onClick = { graph.refresh() },
                             enabled = !s.busy && !s.demo,
                             modifier = Modifier.size(44.dp).semantics { contentDescription = "刷新当前来源歌词与缺失封面" },
                         ) {
                             Glyph("refresh", Modifier.size(18.dp))
                         }
-                          IconButton(
-                            onClick = {
-                                graph.preferences(s.prefs.copy(translation = !s.prefs.translation))
-                            },
+                        IconButton(
+                            onClick = { graph.preferences(s.prefs.copy(translation = !s.prefs.translation)) },
                             modifier = Modifier.size(44.dp).semantics { contentDescription = "显示或隐藏译文" },
                         ) {
                             Text(
@@ -1059,29 +1092,29 @@ private fun Home(
                             onClick = {
                                 val enabled = !s.prefs.romanization
                                 graph.preferences(s.prefs.copy(romanization = enabled))
-                                if (enabled && !s.prefs.consent && s.lyrics?.lines?.any {
-                                        it.needsAlignment()
-                                    } == true)
+                                if (enabled && !s.prefs.consent && s.lyrics?.lines?.any { it.needsAlignment() } == true)
                                     graph.message("配置并授权在线翻译后可补全罗马音")
                             },
                             modifier = Modifier.size(44.dp).testTag("romanization-toggle").semantics {
                                 contentDescription = if (s.romanizationBusy) "正在生成罗马音，点击关闭" else "显示或隐藏罗马音"
                             },
                         ) {
-                            Text("罗", fontSize = 16.sp,
-                                color = if (s.prefs.romanization) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = .3f))
+                            Text(
+                                "罗",
+                                fontSize = 16.sp,
+                                color =
+                                    if (s.prefs.romanization) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = .3f),
+                            )
                         }
-                          IconButton(
+                        IconButton(
                             onClick = overlay,
-                            modifier =
-                                Modifier.size(44.dp).semantics {
-                                    contentDescription = if (s.overlay) "关闭悬浮窗" else "开启悬浮窗"
-                                },
+                            modifier = Modifier.size(44.dp).semantics {
+                                contentDescription = if (s.overlay) "关闭悬浮窗" else "开启悬浮窗"
+                            },
                         ) {
                             Glyph("window", Modifier.size(19.dp))
                         }
-                        Spacer(Modifier.weight(1f))
                         IconButton(
                             onClick = comments,
                             modifier = Modifier.size(44.dp).semantics { contentDescription = "歌曲评论 · 共鸣" },
@@ -1095,9 +1128,10 @@ private fun Home(
                         Text(if (s.delay == 0L) "时间校准" else "${s.delay} ms", fontSize = 11.sp)
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = search, contentPadding = PaddingValues(4.dp)) {
-                        Text("歌曲匹配", fontSize = 11.sp)
-                    }
+                    if (!showInlineMatch)
+                        TextButton(onClick = search, contentPadding = PaddingValues(4.dp)) {
+                            Text("歌曲匹配", fontSize = 11.sp)
+                        }
                     if (s.demo || s.browsing)
                         TextButton(onClick = { graph.live() }, contentPadding = PaddingValues(4.dp)) {
                             Text("返回实时", fontSize = 11.sp)

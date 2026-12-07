@@ -38,12 +38,12 @@ try {
     $testClasses += ',com.example.lyricsflow.FontSizesTest'
     $testClasses += ',com.example.lyricsflow.AnnotationAuditTest'
     $testClasses += ',com.example.lyricsflow.BackupCodecTest'
-    $expectedCount = 133
+    $expectedCount = 138
     if ($IncludeNetwork) {
         $testClasses += ',com.example.lyricsflow.ProviderIntegrationTest,com.example.lyricsflow.QqDiscoveryTest,com.example.lyricsflow.SearchUiTest,com.example.lyricsflow.AutomaticMatchingTest'
         $testClasses += ',com.example.lyricsflow.LrcLibLiveTest'
         $testClasses += ',com.example.lyricsflow.AmllLiveTest'
-        $expectedCount = 150
+        $expectedCount = 155
     }
     $testOutput = & $adbExecutable -s $Device shell am instrument -w -r -e disableAnalytics true -e updateNetwork ($IncludeNetwork.IsPresent.ToString().ToLowerInvariant()) -e class $testClasses com.example.lyricsflow.test/androidx.test.runner.AndroidJUnitRunner
     $outputDirectory = Join-Path $projectDirectory 'docs\android-qa'

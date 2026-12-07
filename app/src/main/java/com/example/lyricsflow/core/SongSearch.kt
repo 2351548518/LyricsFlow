@@ -103,18 +103,23 @@ object SongSearch {
     }
 
     fun rank(rows: List<Track>, query: String, current: Track? = null): List<Track> {
-        val contextual = current?.takeIf {
+        val contextualTitle = current?.takeIf {
             normalized(query) in setOf(normalized(it.title), normalized("${it.title} ${it.artist}"))
-        }
-        return rows.distinctBy(::identity).sortedByDescending { t ->
-            maxOf(
-                similarity(query, t.title),
-                similarity(query, t.artist),
-                similarity(withoutAliases(query), "${withoutAliases(t.title)} ${t.artist}"),
-            ) +
-                if (contextual == null) 0.0
-                else .25 * similarity(withoutAliases(contextual.title), withoutAliases(t.title))
-        }
+        }?.let { withoutAliases(it.title) }
+        val queryWithoutAliases = withoutAliases(query)
+        return rows.distinctBy(::identity)
+            .map { track ->
+                val title = withoutAliases(track.title)
+                val score = maxOf(
+                    similarity(query, track.title),
+                    similarity(query, track.artist),
+                    similarity(queryWithoutAliases, "$title ${track.artist}"),
+                )
+                val contextualScore = contextualTitle?.let { .25 * similarity(it, title) } ?: 0.0
+                track to (score + contextualScore)
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
     }
 
     data class MatchDecision(val track: Track?, val reason: String, val candidates: Int)

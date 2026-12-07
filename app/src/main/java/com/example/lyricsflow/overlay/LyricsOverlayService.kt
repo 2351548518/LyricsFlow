@@ -24,7 +24,6 @@ class LyricsOverlayService : Service() {
     companion object {
         const val STOP = "stop"
         const val LOCK = "lock"
-        private val DEFAULT_BACKGROUND = Color.rgb(25, 28, 33)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -197,7 +196,7 @@ class LyricsOverlayService : Service() {
             visibility = View.GONE
             setPadding(dp(4), 0, dp(4), 0)
             background = GradientDrawable().apply {
-                setColor(DEFAULT_BACKGROUND)
+                setColor(OverlayColors.defaultBackground)
                 cornerRadius = dp(14).toFloat()
             }
             addView(move, dp(24), ViewGroup.LayoutParams.MATCH_PARENT)
@@ -418,7 +417,7 @@ class LyricsOverlayService : Service() {
                     else View.GONE
             }
             (panel?.background as? GradientDrawable)?.setColor(
-                theme?.backgroundColor?.toInt() ?: DEFAULT_BACKGROUND
+                theme?.backgroundColor?.toInt() ?: OverlayColors.defaultBackground
             )
         }
         val motion =

@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.example.lyricsflow.core.*
 import com.example.lyricsflow.ui.*
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -99,6 +101,40 @@ class SearchLayoutTest {
     }
 
     @Test
+    fun restoresSearchDraftAfterConfigurationChange() {
+        val fixture = ChoiceFixture()
+        val song = fixture.song()
+        val restore = StateRestorationTester(compose)
+        val query = "待搜索的歌名"
+        val songId = "123456789"
+        try {
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.findViewById<android.view.ViewGroup>(android.R.id.content).removeAllViews()
+            }
+            restore.setContent {
+                MaterialTheme {
+                    SearchSheet(fixture.graph, song, {}, initialSource = Provider.QQ) {}
+                }
+            }
+            compose.onNodeWithTag("provider-choice-NETEASE").performClick().assertIsSelected()
+            compose.onNode(hasSetTextAction()).performTextReplacement(query)
+            compose.onNodeWithText("扩展歌名与别名").performScrollTo().performClick().assertIsOff()
+            compose.onNodeWithText("使用歌曲链接／ID 绑定").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction() and !hasText(query)).performScrollTo().performTextReplacement(songId)
+
+            restore.emulateSavedInstanceStateRestore()
+
+            compose.onNodeWithTag("provider-choice-NETEASE").assertIsSelected()
+            compose.onNode(hasSetTextAction() and hasText(query)).assertExists()
+            compose.onNodeWithText("扩展歌名与别名").assertIsOff()
+            compose.onNodeWithText("收起手动绑定").assertExists()
+            compose.onNode(hasSetTextAction() and hasText(songId)).assertExists()
+        } finally {
+            fixture.clean()
+        }
+    }
+
+    @Test
     fun pageFailureKeepsExistingResultsAndOffersExactlyOneRetry() {
         val f = ChoiceFixture()
         val failNext = AtomicBoolean(true)
@@ -133,6 +169,9 @@ class SearchLayoutTest {
             }
             compose.onNodeWithText("搜索歌曲").performScrollTo().performClick()
             compose.onNodeWithText("第一条候选").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("search-results").performScrollToIndex(0)
+            compose.onNodeWithTag("provider-choice-QQ").assertIsSelected().performClick()
+            compose.onNodeWithText("第一条候选").performScrollTo().assertIsDisplayed()
             compose.onAllNodesWithText("加载更多候选").assertCountEquals(1)
             compose.onNodeWithText("加载更多候选").performScrollTo().performClick()
             compose.waitUntil(5000) {
@@ -149,6 +188,50 @@ class SearchLayoutTest {
             compose.onNodeWithText("第一条候选").assertExists()
             compose.onAllNodesWithText("重试加载").assertCountEquals(0)
             compose.onAllNodesWithText("加载更多候选").assertCountEquals(0)
+        } finally {
+            f.clean()
+        }
+    }
+
+    @Test
+    fun longSearchResultsAreComposedAsTheyScrollIntoView() {
+        val f = ChoiceFixture()
+        val selected = AtomicReference<Track?>()
+        try {
+            val song = f.song()
+            val candidates = (1..80).map { index ->
+                song.copy(
+                    title = "候选曲目 $index",
+                    artist = "",
+                    album = "",
+                    duration = 0,
+                    provider = Provider.AMLL,
+                    sourceId = "candidate-$index",
+                )
+            }
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.setContent {
+                    MaterialTheme {
+                        SearchSheet(
+                            f.graph,
+                            song,
+                            {},
+                            initialSource = Provider.AMLL,
+                            loadPage = { _, _, _, _, _ -> SearchPage(candidates) },
+                        ) { selected.set(it) }
+                    }
+                }
+            }
+            compose.onNodeWithText("搜索歌曲").performClick()
+            compose.onNodeWithText("已显示 80 首").assertExists()
+            val list = compose.onNodeWithTag("search-results")
+            list.performScrollToIndex(2)
+            val composed = compose.onAllNodesWithText("候选曲目", substring = true).fetchSemanticsNodes().size
+            assertTrue("Expected a visible subset of candidate rows", composed in 1 until candidates.size)
+            list.performScrollToNode(hasText("候选曲目 80"))
+            compose.onAllNodesWithText("00:00", substring = true).assertCountEquals(0)
+            compose.onNodeWithText("候选曲目 80").performClick()
+            assertEquals("candidate-80", selected.get()?.sourceId)
         } finally {
             f.clean()
         }

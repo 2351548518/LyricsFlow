@@ -4,19 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.example.lyricsflow.data.GitHubSync
@@ -25,18 +20,14 @@ import java.util.Date
 import kotlinx.coroutines.launch
 
 @Composable
-private fun SyncCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        Modifier.fillMaxWidth().padding(bottom = 14.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            content()
-        }
-    }
+private fun GitHubFeedback(message: String, busy: Boolean, failed: Boolean) {
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (message.isNotBlank())
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 }
 
 @Composable
@@ -52,13 +43,15 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
     fun open(url: String) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+            localError = ""
         } catch (_: Exception) {
             localError = "没有可用浏览器，请安装浏览器后重试"
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        PageTitle("GitHub 同步")
-        SyncCard(if (s.login.isBlank()) "连接 GitHub" else "已登录 @${s.login}") {
+    val message = localError.ifBlank { s.message }
+    val failed = s.failed || localError.isNotBlank()
+    SettingsPage("GitHub 同步") {
+        SettingsSection(if (s.login.isBlank()) "连接 GitHub" else "已登录 @${s.login}") {
             if (s.login.isBlank()) {
                 OutlinedTextField(
                     client,
@@ -115,11 +108,12 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 ) {
                     Text("退出 GitHub 登录")
                 }
-                TextButton(
+                FlowOutlinedButton(
                     onClick = {
                         open("https://github.com/settings/connections/applications/${s.clientId}")
                     },
                     enabled = !s.busy,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("查看或撤销 GitHub 授权")
                 }
@@ -153,33 +147,10 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     Text("取消本次登录")
                 }
             }
-        }
-        val message = localError.ifBlank { s.message }
-        if (s.busy || message.isNotBlank() || s.lastSync > 0) {
-            val failed = s.failed || localError.isNotBlank()
-            Surface(
-                color =
-                    if (failed) MaterialTheme.colorScheme.errorContainer
-                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor =
-                    if (failed) MaterialTheme.colorScheme.onErrorContainer
-                    else MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (message.isNotBlank()) Text(message, fontSize = 14.sp, lineHeight = 22.sp)
-                    if (s.lastSync > 0)
-                        Text(
-                            "上次同步 · ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(s.lastSync))}",
-                            fontSize = 12.sp,
-                        )
-                }
-            }
+            if (s.login.isBlank()) GitHubFeedback(message, s.busy, failed)
         }
         if (s.login.isNotBlank()) {
-            SyncCard("个人私有仓库") {
+            SettingsSection("个人私有仓库") {
                 OutlinedTextField(
                     repository,
                     {
@@ -192,36 +163,59 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     enabled = !s.busy,
                 )
                 FlowButton(
-                    onClick = sync::connect,
+                    onClick = {
+                        localError = ""
+                        sync.connect()
+                    },
                     enabled = !s.busy && repository.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (s.connected) "重新检查私有仓库" else "连接 / 创建私有仓库")
                 }
+                if (s.connected)
+                    FlowOutlinedButton(
+                        onClick = { open("https://github.com/${s.login}/${s.repository}") },
+                        enabled = !s.busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("在浏览器查看仓库")
+                    }
+                else GitHubFeedback(message, s.busy, failed)
             }
-            SyncCard("同步资料") {
+            SettingsSection("同步资料") {
+                if (s.lastSync > 0) {
+                    val lastSync = remember(s.lastSync) {
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(s.lastSync))
+                    }
+                    Text(
+                        "上次同步 · $lastSync",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (s.connected) GitHubFeedback(message, s.busy, failed)
                 Toggle("同时上传自定义背景", s.includeBackground) {
                     sync.includeBackground(it)
                 }
                 FlowButton(
-                    onClick = sync::previewUpload,
+                    onClick = {
+                        localError = ""
+                        sync.previewUpload()
+                    },
                     enabled = s.connected && !s.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("预览并上传本机资料")
                 }
                 FlowOutlinedButton(
-                    onClick = sync::download,
+                    onClick = {
+                        localError = ""
+                        sync.download()
+                    },
                     enabled = s.connected && !s.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("下载云端资料并预览")
-                }
-                TextButton(
-                    onClick = { open("https://github.com/${s.login}/${s.repository}") },
-                    enabled = s.connected && !s.busy,
-                ) {
-                    Text("在浏览器查看仓库")
                 }
             }
         }
@@ -231,6 +225,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     scope.launch {
                         runCatching {
                             export("LyricsFlow-before-GitHub.lfbackup.zip", sync.recoveryBytes())
+                            localError = ""
                         }
                             .onFailure { localError = "读取恢复前备份失败" }
                     }
@@ -274,6 +269,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        localError = ""
                         sync.signOut()
                         signingOut = false
                     }

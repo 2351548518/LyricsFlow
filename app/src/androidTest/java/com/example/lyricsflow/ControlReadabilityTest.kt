@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -22,6 +23,139 @@ import org.junit.Test
 
 class ControlReadabilityTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun narrowHomeKeepsAllActionsReachableAndShowsOneMatchButton() {
+        val f = ChoiceFixture()
+        try {
+            val track = f.song()
+            f.seed(track, Provider.NETEASE)
+            f.play(track)
+            f.main {
+                f.graph.preferences(f.graph.state.value.prefs.copy(reduced = true))
+                f.graph.selectSource(Provider.NETEASE)
+            }
+            f.waitFor()
+            val viewportWidth = mutableStateOf(353.dp)
+            compose.activityRule.scenario.onActivity {
+                it.setContent {
+                    Box(Modifier.width(viewportWidth.value).fillMaxHeight()) {
+                        FlowApp(f.graph)
+                    }
+                }
+            }
+            compose.onNodeWithText("网易云").assertIsDisplayed()
+            val tools = listOf(
+                "刷新当前来源歌词与缺失封面",
+                "显示或隐藏译文",
+                "显示或隐藏罗马音",
+                "开启悬浮窗",
+                "歌曲评论 · 共鸣",
+            )
+            for (width in listOf(353.dp, 280.dp)) {
+                compose.runOnIdle { viewportWidth.value = width }
+                val bounds = tools.map { description ->
+                    compose.onNodeWithContentDescription(description)
+                        .assertIsDisplayed().getUnclippedBoundsInRoot()
+                }
+                val rowTop = bounds.first().top.value
+                bounds.forEachIndexed { index, button ->
+                    assertTrue(tools[index], button.right.value - button.left.value >= 42f)
+                    assertEquals(tools[index], rowTop, button.top.value, .5f)
+                }
+                bounds.zipWithNext().forEach { (previous, next) -> assertTrue(previous.right <= next.left) }
+                if (width == 353.dp) {
+                    val source = compose.onNodeWithContentDescription("选择歌词来源 · 网易云音乐")
+                        .getUnclippedBoundsInRoot()
+                    val first = bounds.first()
+                    assertEquals(
+                        "Source selector must align with the actions on a phone",
+                        (first.top.value + first.bottom.value) / 2,
+                        (source.top.value + source.bottom.value) / 2,
+                        .5f,
+                    )
+                    assertTrue(source.right <= bounds.first().left)
+                }
+            }
+            f.backend.failures.addAll(LYRIC_PROVIDERS)
+            f.play(f.song())
+            assertNull(f.graph.state.value.lyrics)
+            compose.onAllNodesWithText("歌曲匹配").assertCountEquals(1)
+        } finally {
+            f.clean()
+        }
+    }
+
+    @Test
+    fun commentFailuresOfferOneRetryThatRepeatsTheFailedRequest() {
+        val f = ChoiceFixture()
+        val requests = mutableListOf<Triple<Int, String, Boolean>>()
+        var reject = false
+        var empty = false
+        try {
+            val track = f.song().copy(provider = Provider.QQ)
+            compose.activityRule.scenario.onActivity {
+                it.setContent {
+                    MaterialTheme {
+                        CommentsScreen(
+                            graph = f.graph,
+                            pinned = null,
+                            initial = track,
+                            loadComments = { _, _, page, cursor, refresh ->
+                                requests += Triple(page, cursor, refresh)
+                                check(!reject) { "评论暂时无法加载" }
+                                when {
+                                    empty -> CommentPage(emptyList(), more = false)
+                                    page == 0 -> CommentPage(
+                                        listOf(Comment("first", "测试用户", "第一条评论", 0, 0)),
+                                        more = true,
+                                        cursor = "next",
+                                    )
+                                    else -> CommentPage(
+                                        listOf(Comment("second", "测试用户", "第二条评论", 0, 0)),
+                                        more = false,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            val list = compose.onNode(hasScrollToIndexAction())
+            fun button(label: String): SemanticsNodeInteraction {
+                list.performScrollToNode(hasText(label))
+                return compose.onNodeWithText(label)
+            }
+            button("加载更多").assertIsDisplayed()
+            list.performScrollToIndex(0)
+            compose.onNodeWithText("QQ 音乐").assertIsSelected().performClick()
+            compose.onNodeWithContentDescription("刷新评论").assertIsEnabled()
+            compose.runOnIdle { reject = true }
+            button("加载更多").performClick()
+            button("重试加载").assertIsDisplayed()
+            compose.onAllNodesWithText("加载更多").assertCountEquals(0)
+            compose.runOnIdle { reject = false }
+            button("重试加载").performClick()
+            compose.runOnIdle { assertEquals(Triple(1, "next", true), requests.last()) }
+            list.performScrollToNode(hasText("第二条评论"))
+            compose.onNodeWithText("第二条评论").assertIsDisplayed()
+
+            compose.runOnIdle { reject = true }
+            list.performScrollToIndex(0)
+            compose.onNodeWithContentDescription("刷新评论").performClick()
+            button("重试").assertIsDisplayed()
+            compose.runOnIdle {
+                reject = false
+                empty = true
+            }
+            button("重试").performClick()
+            compose.runOnIdle { assertEquals(Triple(0, "", true), requests.last()) }
+            button("暂无热门评论").assertIsDisplayed()
+            compose.onAllNodesWithText("重试").assertCountEquals(0)
+        } finally {
+            f.clean()
+        }
+    }
 
     @Test
     fun brownCoverSettingsAndMatchingKeepExplicitSelection() {
@@ -110,7 +244,7 @@ class ControlReadabilityTest {
                                     .widthIn(max = 840.dp)
                                     .padding(horizontal = 24.dp)
                             ) {
-                                CommentsScreen(graph, null, null) {}
+                                CommentsScreen(graph, null, null)
                             }
                         }
                     }

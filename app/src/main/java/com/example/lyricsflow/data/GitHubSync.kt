@@ -52,8 +52,7 @@ internal constructor(
                         defaultClientId
                     },
                 login = storedLogin,
-                message =
-                    if (storedLogin.isBlank()) "" else "已登录 @$storedLogin，待连接私有仓库",
+                message = if (storedLogin.isBlank()) "" else "待连接私有仓库",
                 repository = prefs.getString("repository", "lyricsflow-sync").orEmpty(),
                 hasRecovery = recovery.isFile,
                 lastSync = prefs.getLong("lastSync", 0),

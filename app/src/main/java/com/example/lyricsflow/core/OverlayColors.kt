@@ -4,6 +4,8 @@ import java.util.Locale
 
 /** An empty override follows the theme; explicit colours are always opaque RGB. */
 object OverlayColors {
+    internal val defaultBackground = 0xff191c21.toInt()
+
     fun normalize(raw: String): String? {
         val s = raw.trim()
         if (s.isEmpty()) return ""

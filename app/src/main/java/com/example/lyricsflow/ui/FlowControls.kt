@@ -165,15 +165,18 @@ internal fun FlowSheetSystemBars() {
 internal fun FlowChoiceRow(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val fontSize = if (labels.size > 3) 12.sp else 13.sp
+    val compact = labels.size > 3
+    val fontSize = if (compact) 12.sp else 13.sp
+    val padding = if (compact) 2.dp else 4.dp
+    val gap = if (compact) 4.dp else 6.dp
     val minSlot = with(density) {
         labels.maxOf { measurer.measure(it, TextStyle(fontSize = fontSize, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)).size.width }.toDp()
-    } + 8.dp
+    } + padding * 2
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("choices-${labels.first()}")) {
         // Keep accessibility text legible at large scales; normal phone sizes fill one row.
-        val width = maxOf(maxWidth, minSlot * labels.size + 6.dp * (labels.size - 1))
+        val width = maxOf(maxWidth, minSlot * labels.size + gap * (labels.size - 1))
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            Row(Modifier.width(width).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.width(width).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 labels.forEachIndexed { index, label ->
                     val active = index == selected
                     val colors = MaterialTheme.colorScheme
@@ -187,7 +190,7 @@ internal fun FlowChoiceRow(labels: List<String>, selected: Int, onSelect: (Int) 
                         border = BorderStroke(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outline),
                     ) {
                         Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                            Text(label, Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+                            Text(label, Modifier.fillMaxWidth().padding(horizontal = padding, vertical = 12.dp),
                                 fontSize = fontSize, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 letterSpacing = 0.sp,
                                 lineHeight = (fontSize.value * 1.4f).sp,
