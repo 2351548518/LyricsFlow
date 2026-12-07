@@ -313,16 +313,7 @@ fun FlowApp(graph: AppGraph) {
                             .padding(horizontal = 24.dp)
                     ) {
                         if (page != "home" && page != "my")
-                            Header(
-                                page,
-                                when {
-                                    s.demo -> "预览模式"
-                                    s.browsing -> "手动浏览"
-                                    s.playback.playing -> "正在聆听"
-                                    else -> "让歌词，流动起来"
-                                },
-                                { back() },
-                            ) {
+                            Header(back = { back() }) {
                                 sheet = "about"
                             }
                         when (page) {
@@ -432,7 +423,7 @@ fun FlowApp(graph: AppGraph) {
                                             )
                                     },
                                 )
-                            else -> HelpScreen(page)
+                            else -> HelpScreen()
                         }
                     }
                 }
@@ -451,35 +442,26 @@ fun FlowApp(graph: AppGraph) {
                         title = { Text("选择歌词来源") },
                         text = {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
-                                Text(
-                                    if (s.selectionMode == "record") "已记住本曲的具体歌词记录"
-                                    else if (s.selectionMode == "source") "已记住本曲的歌词来源与记录"
-                                    else "当前按自动规则匹配",
-                                    Modifier.padding(bottom = 12.dp),
-                                    fontSize = 13.sp,
-                                )
-                                if (s.source == Provider.LOCAL)
+                                val selection =
+                                    when {
+                                        s.source == Provider.LOCAL -> "本地歌词"
+                                        s.selectionMode == "record" -> "已固定歌词记录"
+                                        s.selectionMode == "source" -> "已固定歌词来源"
+                                        else -> ""
+                                    }
+                                if (selection.isNotBlank())
                                     Text(
-                                        "当前：本地歌词",
+                                        selection,
+                                        Modifier.padding(bottom = 12.dp),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 FlowProviderRow(LYRIC_PROVIDERS, s.source) { p ->
                                     graph.selectSource(p)
                                     sheet = ""
                                 }
-                                Toggle(
-                                    "自动尝试其他歌词源",
-                                    s.prefs.autoSources,
-                                    "未指定来源的新歌按 QQ → 网易云 → AMLL → LRCLIB 查找；已记住的逐曲选择优先。",
-                                ) {
+                                Toggle("自动尝试其他歌词源", s.prefs.autoSources) {
                                     graph.preferences(s.prefs.copy(autoSources = it))
                                 }
-                                Text(
-                                    "刷新会重新获取当前来源的当前记录，并补取缺失封面，不更换来源。重新自动匹配成功后会解除本曲的固定选择。",
-                                    Modifier.padding(top = 12.dp),
-                                    fontSize = 13.sp,
-                                )
-                                Text("评论来源独立于歌词。可在歌曲匹配中手动确认候选。", fontSize = 13.sp)
                             }
                         },
                         confirmButton = {
@@ -499,8 +481,13 @@ fun FlowApp(graph: AppGraph) {
                         title = { Text("校准歌词时间") },
                         text = {
                             Column {
-                                Text("${s.delay} ms")
-                                Text("默认 0 ms。正值让歌词稍后出现；只保存到这首歌与当前来源。", fontSize = 13.sp)
+                                Text(
+                                    when {
+                                        s.delay > 0 -> "${s.delay} ms · 延后"
+                                        s.delay < 0 -> "${s.delay} ms · 提前"
+                                        else -> "0 ms"
+                                    },
+                                )
                                 Slider(
                                     value = s.delay.toFloat(),
                                     onValueChange = {
@@ -525,11 +512,7 @@ fun FlowApp(graph: AppGraph) {
                     AlertDialog(
                         onDismissRequest = { sheet = "" },
                         title = { Text("LyricsFlow") },
-                        text = {
-                            Text(
-                                "歌词随音乐流动，共鸣在字里行间。\n\n原生 Android · ${BuildConfig.VERSION_NAME}\nQQ / 网易云接口为非官方公开接口，可能变更。仅用于个人聆听辅助；不提供音乐下载、评论发布或平台账号登录。"
-                            )
-                        },
+                        text = { Text("v${BuildConfig.VERSION_NAME}") },
                         confirmButton = { TextButton(onClick = { sheet = "" }) { Text("知道了") } },
                     )
             }
@@ -556,12 +539,6 @@ fun FlowApp(graph: AppGraph) {
                                 "为光，留一点空隙",
                                 color = spec.translation.color?.let { Color(it) } ?: accent,
                             )
-                            Spacer(Modifier.height(16.dp))
-                            Text(
-                                "声明式主题 · 原生排版与时间轴动画。悬浮窗采用单行组布局，独立应用目标覆盖。",
-                                fontSize = 12.sp,
-                                color = p.color?.let { Color(it) } ?: accent,
-                            )
                         }
                     },
                     confirmButton = {
@@ -585,7 +562,8 @@ fun FlowApp(graph: AppGraph) {
                     title = { Text("恢复本地备份？") },
                     text = {
                         Text(
-                            "已校验 ${backup.first.size} 项数据。合并本地歌词、绑定和主题；同 ID 覆盖。API Key、系统权限和悬浮窗位置不恢复。"
+                            "合并 ${backup.first.size} 项资料，同 ID 项将被覆盖。" +
+                                if (s.prefs.consent) "恢复后需重新授权在线翻译。" else "",
                         )
                     },
                     confirmButton = {
@@ -615,18 +593,17 @@ fun FlowApp(graph: AppGraph) {
 }
 
 @Composable
-private fun Header(page: String, status: String, back: () -> Unit, info: () -> Unit) {
+private fun Header(back: () -> Unit, info: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (page != "home" && page != "my")
-            IconButton(
-                onClick = back,
-                modifier = Modifier.semantics { contentDescription = "返回上一级" },
-            ) {
-                Glyph("back")
-            }
+        IconButton(
+            onClick = back,
+            modifier = Modifier.semantics { contentDescription = "返回上一级" },
+        ) {
+            Glyph("back")
+        }
         Text(
             "LyricsFlow",
             fontSize = 19.sp,
@@ -634,13 +611,6 @@ private fun Header(page: String, status: String, back: () -> Unit, info: () -> U
             fontStyle = FontStyle.Italic,
         )
         Spacer(Modifier.weight(1f))
-        if (page == "home")
-            Text(
-                status,
-                Modifier.padding(end = 4.dp),
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.primary,
-            )
         IconButton(
             onClick = info,
             modifier = Modifier.size(40.dp).semantics { contentDescription = "关于 LyricsFlow" },
@@ -886,15 +856,7 @@ private fun Home(
             Spacer(Modifier.height(24.dp))
             LandscapeCover(Modifier.size(220.dp).clip(RoundedCornerShape(28.dp)))
             Spacer(Modifier.height(32.dp))
-            Text("留一点空隙，给音乐。", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(14.dp))
-            Text(
-                "连接本机音乐，歌词会在这里流动。\n支持 Spotify、QQ 音乐、网易云等音乐 App。",
-                textAlign = TextAlign.Center,
-                fontSize = 14.sp,
-                lineHeight = 24.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
-            )
+            Text("等待本机播放", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(24.dp))
             val context = LocalContext.current
             Button(
@@ -998,8 +960,8 @@ private fun Home(
                                         strokeWidth = 2.dp,
                                     )
                                 Text(
-                                    if (s.busy) "正在寻找这首歌的文字…"
-                                    else s.message.ifBlank { "暂无歌词，请搜索匹配或导入本地文件" },
+                                    if (s.busy) "正在匹配歌词…"
+                                    else s.message.ifBlank { "暂无歌词" },
                                     Modifier.padding(24.dp),
                                     textAlign = TextAlign.Center,
                                     color = LocalLyricInk.current.color,
@@ -1020,32 +982,26 @@ private fun Home(
                                 .aspectRatio(.88f)
                                 .clip(RoundedCornerShape(24.dp)),
                         )
-                        Text(
-                            t.album.ifBlank { "A moment, just for you" },
-                            Modifier.padding(top = 12.dp),
-                            fontFamily = FontFamily.Serif,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = 17.sp,
-                        )
-                        Text(
-                            "LYRICS, AT YOUR PACE",
-                            Modifier.padding(top = 6.dp),
-                            fontSize = 10.sp,
-                            letterSpacing = 2.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f),
-                        )
+                        if (t.album.isNotBlank())
+                            Text(
+                                t.album,
+                                Modifier.padding(top = 12.dp),
+                                fontFamily = FontFamily.Serif,
+                                fontStyle = FontStyle.Italic,
+                                fontSize = 17.sp,
+                            )
                     }
             }
         }
         LyricControlsReveal(!fullscreen, s.prefs.reduced) {
             Column {
-                if (s.demo || s.browsing)
+                if (s.demo)
                     Text(
-                        if (s.demo) "预览 · 自有示例 · 不播放音频" else "手动浏览 · 未播放音频",
+                        "预览模式",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                else
+                else if (!s.browsing)
                     Text(
                         "播放来自 ${playbackAppName(s.playback.packageName)}",
                         fontSize = 10.sp,
@@ -1064,16 +1020,6 @@ private fun Home(
                             Text("在 ${s.requestedSource.label} 中匹配", fontSize = 12.sp)
                         }
                 }
-                if (
-                    s.prefs.translation &&
-                        s.lyrics?.lines?.any { needsChineseTranslation(it.text) } == true &&
-                        s.lyrics.lines.none { it.translation.isNotBlank() }
-                )
-                    Text(
-                        "当前来源暂无可用译文，可切换来源或配置在线翻译。",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f),
-                    )
                 Box(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -1116,7 +1062,7 @@ private fun Home(
                                 if (enabled && !s.prefs.consent && s.lyrics?.lines?.any {
                                         it.needsAlignment()
                                     } == true)
-                                    graph.message("显示已有罗马音；补全缺失标注请先在在线翻译中配置 API 并授权")
+                                    graph.message("配置并授权在线翻译后可补全罗马音")
                             },
                             modifier = Modifier.size(44.dp).testTag("romanization-toggle").semantics {
                                 contentDescription = if (s.romanizationBusy) "正在生成罗马音，点击关闭" else "显示或隐藏罗马音"

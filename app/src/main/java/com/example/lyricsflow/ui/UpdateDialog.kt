@@ -98,20 +98,16 @@ internal fun UpdateDialog(
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("当前版本 v${BuildConfig.VERSION_NAME}")
                 when (state.stage) {
-                    UpdateStage.CHECKING -> {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("正在检查 GitHub 上的最新正式版…")
-                    }
+                    UpdateStage.CHECKING -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     UpdateStage.DOWNLOADING -> {
                         val progress = if (state.total > 0) (state.downloaded.toFloat() / state.total).coerceIn(0f, 1f) else 0f
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         Text("${(progress * 100).toInt()}% · ${megabytes(state.downloaded)} / ${megabytes(state.total)} MB")
-                        Text("下载完成并校验后将打开系统安装界面。首次使用需允许安装应用。")
                     }
-                    UpdateStage.READY -> Text("安装包已下载并通过校验。请在系统安装界面确认更新；取消后可继续安装。")
+                    UpdateStage.READY -> Text("请在系统安装界面确认更新。")
                     UpdateStage.LATEST -> Text(state.message)
                     UpdateStage.ERROR -> Text(state.message, color = MaterialTheme.colorScheme.error)
-                    UpdateStage.IDLE -> Text("从官方 GitHub Releases 获取正式版本。")
+                    UpdateStage.IDLE -> Unit
                 }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }

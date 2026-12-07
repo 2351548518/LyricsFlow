@@ -90,6 +90,44 @@ class TimelineTest {
     }
 
     @Test
+    fun overlayHidesBeforeTheFirstLineAndDuringBlankTimestamps() {
+        val lyrics = Lyrics(LyricParser.lrc("[00:01.00]First\n[00:02.00]\n[00:04.00]Next"), Provider.LOCAL)
+        assertTrue(lyrics.hasTimedLineAfter(999))
+        assertNull(lyrics.overlayLine(999, showTranslation = true))
+        assertEquals("First", lyrics.overlayLine(1000, showTranslation = true)?.text)
+        assertNull(lyrics.overlayLine(2000, showTranslation = true))
+        assertNull(lyrics.overlayLine(3999, showTranslation = true))
+        assertEquals("Next", lyrics.overlayLine(4000, showTranslation = true)?.text)
+
+        val untimed = Lyrics(LyricParser.lrc("Plain lyrics"), Provider.LOCAL)
+        assertFalse(untimed.hasTimedLineAfter(0))
+        assertNull(untimed.overlayLine(4000, showTranslation = true))
+    }
+
+    @Test
+    fun overlayHidesAtExplicitLineEndsAndWatchesOnlyForUpcomingLines() {
+        val timed = LyricParser.yrc("[1000,500](1000,500,0)First\n[3000,400](3000,400,0)Next")
+        val lyrics = Lyrics(timed, Provider.NETEASE)
+        assertEquals("First", lyrics.overlayLine(1499, showTranslation = true)?.text)
+        assertNull(lyrics.overlayLine(1500, showTranslation = true))
+        assertTrue(lyrics.hasTimedLineAfter(1500))
+        assertEquals("Next", lyrics.overlayLine(3000, showTranslation = true)?.text)
+        assertNull(lyrics.overlayLine(3400, showTranslation = true))
+        assertFalse(lyrics.hasTimedLineAfter(3400))
+
+        val unsorted = lyrics.copy(lines = timed.reversed())
+        assertTrue(unsorted.hasTimedLineAfter(1500))
+        assertFalse(unsorted.hasTimedLineAfter(3400))
+    }
+
+    @Test
+    fun overlayUsesTranslationOnlyWhenItIsEnabled() {
+        val lyrics = Lyrics(listOf(Line(0, null, " ", translation = "译文")), Provider.LOCAL)
+        assertEquals("译文", lyrics.overlayLine(0, showTranslation = true)?.translation)
+        assertNull(lyrics.overlayLine(0, showTranslation = false))
+    }
+
+    @Test
     fun ttmlTimingAndWhitespace() {
         val l =
             LyricParser.ttml(

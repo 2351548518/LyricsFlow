@@ -2,11 +2,13 @@ package com.example.lyricsflow.overlay
 
 import android.app.*
 import android.content.*
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
@@ -16,11 +18,13 @@ import com.example.lyricsflow.R
 import com.example.lyricsflow.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlin.math.abs
 
 class LyricsOverlayService : Service() {
     companion object {
         const val STOP = "stop"
         const val LOCK = "lock"
+        private val DEFAULT_BACKGROUND = Color.rgb(25, 28, 33)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -29,7 +33,8 @@ class LyricsOverlayService : Service() {
     private var panel: LinearLayout? = null
     private var text: TextView? = null
     private var translation: TextView? = null
-    private var handle: TextView? = null
+    private var moveHandle: ImageView? = null
+    private var rightControls: LinearLayout? = null
     private var locked = false
     private var pausedAt = 0L
     private var styleRaw = ""
@@ -84,10 +89,7 @@ class LyricsOverlayService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == LOCK) {
-            locked = !locked
-            updateLock()
-            graph.overlay(true, locked)
-            notifyState()
+            setLocked(!locked)
             return START_NOT_STICKY
         }
         startForeground(41, notification())
@@ -127,7 +129,7 @@ class LyricsOverlayService : Service() {
         return NotificationCompat.Builder(this, "overlay")
             .setSmallIcon(R.drawable.ic_flow)
             .setContentTitle("LyricsFlow 悬浮歌词")
-            .setContentText(if (locked) "已锁定穿透 · 点击解锁后调整位置" else "拖动标题调整位置，拖动右下角调整大小")
+            .setContentText(if (locked) "已锁定穿透 · 点击解锁后调整位置" else "拖动左侧移动，横拖右下角调宽")
             .setContentIntent(open)
             .setOngoing(true)
             .setSilent(true)
@@ -143,10 +145,9 @@ class LyricsOverlayService : Service() {
     private fun createWindow() {
         val prefs = getSharedPreferences("overlay-position", 0)
         val maxW = resources.displayMetrics.widthPixels
-        val maxH = resources.displayMetrics.heightPixels
         params =
             WindowManager.LayoutParams(
-                    prefs.getInt("w", dp(310)).coerceIn(dp(200), maxW),
+                    prefs.getInt("w", dp(310)).coerceIn(minOf(dp(200), maxW), maxW),
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     if (Build.VERSION.SDK_INT >= 26)
                         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -157,126 +158,127 @@ class LyricsOverlayService : Service() {
                 )
                 .apply {
                     gravity = Gravity.TOP or Gravity.START
-                    x = prefs.getInt("x", dp(20)).coerceIn(0, (maxW - width).coerceAtLeast(0))
-                    y = prefs.getInt("y", dp(180)).coerceIn(0, (maxH - dp(160)).coerceAtLeast(0))
+                    x = prefs.getInt("x", dp(20)).coerceIn(0, maxW - width)
+                    y = constrainY(prefs.getInt("y", dp(180)), 0)
                 }
-        panel =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(8))
-                background =
-                    GradientDrawable().apply {
-                        setColor(Color.rgb(41, 53, 46))
-                        cornerRadius = dp(20).toFloat()
-                    }
+        val move = controlIcon(R.drawable.ic_overlay_move, "拖动悬浮窗").apply {
+            setOnTouchListener(windowDrag(resize = false))
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+                controlIcon(R.drawable.ic_overlay_lock, "锁定并穿透悬浮窗").apply {
+                    setOnClickListener { setLocked(true) }
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            )
+            addView(
+                controlIcon(R.drawable.ic_overlay_resize, "调整悬浮窗宽度").apply {
+                    setOnTouchListener(windowDrag(resize = true))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            )
+        }
+        val original = lyricView(4)
+        val translated = lyricView(3).apply { visibility = View.GONE }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            addView(original, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(
+                translated,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(2) },
+            )
+        }
+        val window = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+            visibility = View.GONE
+            setPadding(dp(4), 0, dp(4), 0)
+            background = GradientDrawable().apply {
+                setColor(DEFAULT_BACKGROUND)
+                cornerRadius = dp(14).toFloat()
             }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        handle =
-            TextView(this).apply {
-                text = "⠿  LyricsFlow"
-                textSize = 12f
-                setTextColor(0xffc6d2c0.toInt())
-                contentDescription = "拖动悬浮窗"
-                minHeight = dp(32)
-            }
-        val lock =
-            TextView(this).apply {
-                text = "锁定"
-                setTextColor(0xffe3e8dc.toInt())
-                textSize = 12f
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                contentDescription = "锁定并穿透悬浮窗"
-                setOnClickListener {
-                    locked = true
-                    updateLock()
-                    graph.overlay(true, true)
-                    notifyState()
-                }
-            }
-        bar.addView(handle, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(lock)
-        text =
-            TextView(this).apply {
-                setTextColor(Color.WHITE)
-                setPadding(0, dp(4), 0, dp(4))
-                maxLines = 4
-            }
-        translation =
-            TextView(this).apply {
-                setTextColor(Color.WHITE)
-                maxLines = 3
-            }
-        val resize =
-            TextView(this).apply {
-                text = "◢"
-                gravity = Gravity.END
-                setTextColor(0xffc6d2c0.toInt())
-                contentDescription = "调整悬浮窗大小"
-                minHeight = dp(26)
-            }
-        panel!!.addView(bar)
-        panel!!.addView(text)
-        panel!!.addView(translation)
-        panel!!.addView(resize)
-        var sx = 0f
-        var sy = 0f
-        var ox = 0
-        var oy = 0
-        handle!!.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    sx = e.rawX
-                    sy = e.rawY
-                    ox = params.x
-                    oy = params.y
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x =
-                        (ox + e.rawX - sx)
-                            .toInt()
-                            .coerceIn(0, (maxW - params.width).coerceAtLeast(0))
-                    params.y =
-                        (oy + e.rawY - sy)
-                            .toInt()
-                            .coerceIn(0, (maxH - (panel?.height ?: dp(120))).coerceAtLeast(0))
+            addView(move, dp(24), ViewGroup.LayoutParams.MATCH_PARENT)
+            addView(content, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(actions, dp(32), ViewGroup.LayoutParams.MATCH_PARENT)
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                val y = constrainY(params.y, bottom - top)
+                if (y != params.y) {
+                    params.y = y
                     updateWindow()
-                    true
                 }
-                MotionEvent.ACTION_UP -> {
-                    savePosition()
-                    true
-                }
-                else -> false
             }
         }
-        resize.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    sx = e.rawX
-                    ox = params.width
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.width =
-                        (ox + e.rawX - sx)
-                            .toInt()
-                            .coerceIn(dp(200), (maxW - params.x).coerceAtLeast(dp(200)))
-                    updateWindow()
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    savePosition()
-                    true
-                }
-                else -> false
-            }
-        }
+        panel = window
+        moveHandle = move
+        rightControls = actions
+        text = original
+        translation = translated
         try {
-            wm.addView(panel, params)
+            wm.addView(window, params)
         } catch (e: Exception) {
             graph.message("悬浮窗创建失败，请检查系统权限")
             stopSelf()
+        }
+    }
+
+    private fun lyricView(lines: Int) = TextView(this).apply {
+        setTextColor(Color.WHITE)
+        includeFontPadding = false
+        maxLines = lines
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun controlIcon(resId: Int, label: String) = ImageView(this).apply {
+        setImageResource(resId)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        contentDescription = label
+        alpha = .75f
+    }
+
+    private fun constrainY(y: Int, height: Int) =
+        y.coerceIn(0, (resources.displayMetrics.heightPixels - height).coerceAtLeast(0))
+
+    private fun windowDrag(resize: Boolean): View.OnTouchListener {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var startX = 0f
+        var startY = 0f
+        var startLeft = 0
+        var startTop = 0
+        var startWidth = 0
+        var dragging = false
+        return View.OnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.rawX
+                    startY = event.rawY
+                    startLeft = params.x
+                    startTop = params.y
+                    startWidth = params.width
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val direction = if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+                    val dx = ((event.rawX - startX) * direction).toInt()
+                    val dy = (event.rawY - startY).toInt()
+                    dragging = dragging || abs(dx) > slop || (!resize && abs(dy) > slop)
+                    if (dragging) {
+                        val screenWidth = resources.displayMetrics.widthPixels
+                        if (resize) {
+                            val maxWidth = (screenWidth - params.x).coerceAtLeast(0)
+                            params.width = (startWidth + dx).coerceIn(minOf(dp(200), maxWidth), maxWidth)
+                        } else {
+                            params.x = (startLeft + dx).coerceIn(0, (screenWidth - params.width).coerceAtLeast(0))
+                            params.y = constrainY(startTop + dy, panel?.height ?: 0)
+                        }
+                        updateWindow()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) savePosition()
+            }
+            true
         }
     }
 
@@ -293,8 +295,18 @@ class LyricsOverlayService : Service() {
             .apply()
     }
 
+    private fun setLocked(value: Boolean) {
+        locked = value
+        updateLock()
+        graph.overlay(true, locked)
+        notifyState()
+    }
+
     private fun updateLock() {
         if (panel == null) return
+        val controlVisibility = if (locked) View.GONE else View.VISIBLE
+        moveHandle?.visibility = controlVisibility
+        rightControls?.visibility = controlVisibility
         params.flags =
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -326,12 +338,18 @@ class LyricsOverlayService : Service() {
                 pausedAt,
                 now,
             )
-        panel?.visibility = if (hidden) View.GONE else View.VISIBLE
-        if (hidden) return false
-        val line =
-            if (p.positionKnown)
-                s.lyrics?.let { it.lines.getOrNull(it.active(p.at(now) - s.delay)) }
-            else null
+        if (hidden) {
+            panel?.visibility = View.GONE
+            return false
+        }
+        val lyrics = if (p.positionKnown) s.lyrics else null
+        val position = p.at(now) - s.delay
+        val line = lyrics?.overlayLine(position, s.prefs.overlayTranslation)
+        if (line == null) {
+            panel?.visibility = View.GONE
+            // The next timed line can arrive through the clock alone, without a playback update.
+            return p.playing && lyrics?.hasTimedLineAfter(position) == true
+        }
         if (styleRaw != s.overlayStyleRaw) {
             styleRaw = s.overlayStyleRaw
             theme =
@@ -340,13 +358,22 @@ class LyricsOverlayService : Service() {
                     ?.let { runCatching { ThemeSpec.from(it, "overlay") }.getOrNull() }
             rendered = null
         }
-        val position = p.at(now) - s.delay
-        val content = line?.text ?: if (s.busy) "正在加载歌词…" else "暂无同步歌词"
-        val signature = OverlayRenderKey(content, line, line?.words?.indexOfLast { position >= it.start }, s.prefs, styleRaw)
+        val content = line.text
+        val signature = OverlayRenderKey(line, line.words.indexOfLast { position >= it.start }, s.prefs, styleRaw)
         if (signature != rendered) {
             rendered = signature
             val lyricColor = OverlayColors.resolve(s.prefs.overlayColor, theme?.original?.color)
+            if (moveHandle?.imageTintList?.defaultColor != lyricColor) {
+                val tint = ColorStateList.valueOf(lyricColor)
+                moveHandle?.imageTintList = tint
+                rightControls?.let { controls ->
+                    for (i in 0 until controls.childCount) {
+                        (controls.getChildAt(i) as ImageView).imageTintList = tint
+                    }
+                }
+            }
             text?.apply {
+                visibility = if (content.isBlank()) View.GONE else View.VISIBLE
                 val color = lyricColor
                 setTextColor(color)
                 textSize =
@@ -359,8 +386,7 @@ class LyricsOverlayService : Service() {
                     )
                 text =
                     if (
-                        line != null &&
-                            line.words.isNotEmpty() &&
+                        line.words.isNotEmpty() &&
                             line.words.joinToString("") { it.text } == content
                     ) {
                         android.text.SpannableString(content).apply {
@@ -382,21 +408,21 @@ class LyricsOverlayService : Service() {
                     } else content
             }
             translation?.apply {
-                text = line?.translation.orEmpty()
+                text = line.translation
                 setTextColor(lyricColor)
                 textSize =
                     theme?.translation?.size ?: (s.prefs.overlaySize * .65f).coerceAtLeast(12f)
                 visibility =
-                    if (s.prefs.overlayTranslation && !line?.translation.isNullOrBlank())
+                    if (s.prefs.overlayTranslation && line.translation.isNotBlank())
                         View.VISIBLE
                     else View.GONE
             }
             (panel?.background as? GradientDrawable)?.setColor(
-                theme?.backgroundColor?.toInt() ?: Color.rgb(41, 53, 46)
+                theme?.backgroundColor?.toInt() ?: DEFAULT_BACKGROUND
             )
         }
         val motion =
-            if (!s.prefs.reduced && line != null)
+            if (!s.prefs.reduced)
                 theme?.motion(
                     (position - (line.start ?: position)).coerceAtLeast(0),
                     (line.end ?: position) - (line.start ?: 0),
@@ -410,10 +436,10 @@ class LyricsOverlayService : Service() {
             translationX = motion.x * width
             translationY = motion.y * height
         }
-        handle?.visibility = if (locked) View.GONE else View.VISIBLE
         translation?.alpha = motion.opacity
         panel?.background?.alpha =
             ((s.prefs.overlayAlpha.takeIf { it.isFinite() } ?: .85f).coerceIn(0f, 1f) * 255).toInt()
+        panel?.visibility = View.VISIBLE
         return true
     }
 
@@ -421,10 +447,9 @@ class LyricsOverlayService : Service() {
         super.onConfigurationChanged(newConfig)
         if (panel != null) {
             val w = resources.displayMetrics.widthPixels
-            val h = resources.displayMetrics.heightPixels
-            params.width = params.width.coerceIn(dp(200), w)
-            params.x = params.x.coerceIn(0, (w - params.width).coerceAtLeast(0))
-            params.y = params.y.coerceIn(0, (h - (panel?.height ?: dp(120))).coerceAtLeast(0))
+            params.width = params.width.coerceIn(minOf(dp(200), w), w)
+            params.x = params.x.coerceIn(0, w - params.width)
+            params.y = constrainY(params.y, panel?.height ?: 0)
             updateWindow()
         }
     }

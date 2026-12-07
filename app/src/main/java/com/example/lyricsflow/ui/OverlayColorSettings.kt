@@ -31,35 +31,17 @@ private val overlaySwatches =
 @Composable
 private fun ColorPreview(color: Int) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf("浅色背景" to Color(0xfff2f1ed), "深色背景" to Color(0xff24292e)).forEach {
-            (name, background) ->
-            Column(Modifier.weight(1f)) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = background,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text(
-                            "流动的歌词",
-                            color = Color(color),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            "中文译文",
-                            color = Color(color),
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 5.dp),
-                        )
-                    }
+        listOf(Color(0xfff2f1ed), Color(0xff24292e)).forEach { background ->
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                color = background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text("流动的歌词", color = Color(color), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("中文译文", Modifier.padding(top = 5.dp), color = Color(color), fontSize = 13.sp)
                 }
-                Text(
-                    name,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 5.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -80,12 +62,6 @@ internal fun OverlayColorSettings(s: ScreenState, graph: AppGraph) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("悬浮歌词颜色", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(
-            "原文和中文译文使用相同颜色，修改后立即生效。",
-            fontSize = 12.sp,
-            lineHeight = 19.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         FlowRow(
             Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -100,18 +76,15 @@ internal fun OverlayColorSettings(s: ScreenState, graph: AppGraph) {
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier.size(24.dp)
-                    .background(Color(color), CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-            )
-            Text(
-                if (s.prefs.overlayColor.isBlank()) "跟随主题 · 未设置主题色时为白色"
-                else "当前颜色 ${s.prefs.overlayColor}",
-                fontSize = 12.sp,
-            )
-        }
+        if (s.prefs.overlayColor.isNotBlank())
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(24.dp)
+                        .background(Color(color), CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                )
+                Text(s.prefs.overlayColor, fontSize = 12.sp)
+            }
         FlowOutlinedButton(onClick = { showPicker = true }) { Text("自定义颜色") }
         ColorPreview(color)
     }
@@ -135,9 +108,7 @@ internal fun OverlayColorSettings(s: ScreenState, graph: AppGraph) {
                         singleLine = true,
                         label = { Text("颜色值 #RRGGBB") },
                         isError = parsed == null,
-                        supportingText = {
-                            Text(if (parsed == null) "请输入 6 位十六进制颜色，例如 #FFFFFF" else "也可拖动下方滑块调整颜色")
-                        },
+                        supportingText = if (parsed == null) ({ Text("请输入 6 位十六进制颜色") }) else null,
                     )
                     listOf("红" to 16, "绿" to 8, "蓝" to 0).forEach { (name, shift) ->
                         val value = preview ushr shift and 255

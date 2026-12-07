@@ -16,11 +16,19 @@ object OverlayPolicy {
             (playing || pausedAt == 0L || now - pausedAt < PAUSE_GRACE_MS)
 }
 
+internal fun Lyrics.overlayLine(position: Long, showTranslation: Boolean): Line? {
+    val line = lines.getOrNull(active(position)) ?: return null
+    val end = line.end
+    if (end != null && end > (line.start ?: position) && position >= end) return null
+    return line.takeIf {
+        it.text.isNotBlank() || (showTranslation && it.translation.isNotBlank())
+    }
+}
+
 /** Typed fields avoid concatenation collisions and rebuilding Preferences.toString every tick. */
 internal data class OverlayRenderKey(
-    val content: String,
-    val line: Line?,
-    val sungIndex: Int?,
+    val line: Line,
+    val sungIndex: Int,
     val preferences: Preferences,
     val style: String,
 )

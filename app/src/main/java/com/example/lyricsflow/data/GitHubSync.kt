@@ -22,7 +22,7 @@ data class GitHubState(
     val connected: Boolean = false,
     val busy: Boolean = false,
     val userCode: String = "",
-    val message: String = "尚未登录；本地功能可正常使用",
+    val message: String = "",
     val failed: Boolean = false,
     val includeBackground: Boolean = false,
     val uploadPreview: String = "",
@@ -53,7 +53,7 @@ internal constructor(
                     },
                 login = storedLogin,
                 message =
-                    if (storedLogin.isBlank()) "尚未登录；本地功能可正常使用" else "已登录 @$storedLogin；请重新连接私有仓库",
+                    if (storedLogin.isBlank()) "" else "已登录 @$storedLogin，待连接私有仓库",
                 repository = prefs.getString("repository", "lyricsflow-sync").orEmpty(),
                 hasRecovery = recovery.isFile,
                 lastSync = prefs.getLong("lastSync", 0),
@@ -174,7 +174,7 @@ internal constructor(
             change {
                 it.copy(
                     userCode = code.getString("user_code"),
-                    message = "请在 GitHub 输入验证码并授权，然后回到此页等待登录完成",
+                    message = "在 GitHub 输入验证码并授权，然后返回 LyricsFlow",
                 )
             }
             while (SystemClock.elapsedRealtime() < deadline) {
@@ -221,7 +221,7 @@ internal constructor(
                                 userCode = "",
                                 connected = false,
                                 lastSync = prefs.getLong("lastSync", 0),
-                                message = "已登录 @$login；请选择专用私有仓库",
+                                message = "请选择要同步的私有仓库",
                             )
                         }
                         return@run
@@ -321,13 +321,14 @@ internal constructor(
                 putLong("repoId", r.id)
                 putString("branch", r.branch)
             }
+            val lastSync = prefs.getLong("lastSync", 0)
             change {
                 it.copy(
                     connected = true,
-                    lastSync = prefs.getLong("lastSync", 0),
+                    lastSync = lastSync,
                     message =
-                        if (snapshot.files.isEmpty()) "私有仓库已就绪，可以预览上传本机资料"
-                        else "已连接私有仓库；首次使用此设备请先下载云端资料",
+                        if (snapshot.files.isNotEmpty() && lastSync == 0L) "已连接，先下载云端资料"
+                        else "已连接私有仓库",
                 )
             }
         }
@@ -346,7 +347,7 @@ internal constructor(
                 "云端有尚未合并的资料，请先下载确认后再上传"
             }
             pendingUpload = remote to files
-            change { it.copy(uploadPreview = summary, message = "已生成上传预览，尚未提交") }
+            change { it.copy(uploadPreview = summary, message = "") }
         }
 
     fun publish() =
@@ -376,7 +377,7 @@ internal constructor(
             val summary = withContext(Dispatchers.IO) { describe(remote.files, checkNotNull(remote.validated)) }
             pendingDownload = remote
             change {
-                it.copy(downloadPreview = summary, message = "云端资料已校验，确认后才会合并到本机")
+                it.copy(downloadPreview = summary, message = "")
             }
         }
 
@@ -407,7 +408,7 @@ internal constructor(
             change { it.copy(hasRecovery = true) }
             restoreBackup(graph, validated)
             synced(remote.head)
-            change { it.copy(message = "云端资料已合并；同 ID 项采用云端版本。原资料已备份，可导出恢复") }
+            change { it.copy(message = "云端资料已合并") }
         }
 
     private suspend fun synced(head: String) {
@@ -425,7 +426,11 @@ internal constructor(
     ): String {
         val rows = validated.first
         val grouped = rows.groupingBy { it.first }.eachCount()
-        return "主题 ${grouped["style"] ?: 0} 项 · 已存歌词 ${grouped["saved"] ?: 0} 首\n歌词数据 ${grouped["lyrics"] ?: 0} 项 · 歌词绑定 ${grouped["binding"] ?: 0} 项\n评论绑定 ${grouped["commentBinding"] ?: 0} 项\n逐曲选择 ${grouped["selection"] ?: 0} 项（来源与具体记录）\n显示设置、逐曲来源与时间偏移\n共 ${files.values.sumOf { it.size } / 1024 + 1} KB；${if (validated.second.has("backgroundImage")) "包含自定义背景" else "不含自定义背景"}"
+        return "主题 ${grouped["style"] ?: 0} 项 · 已存歌词 ${grouped["saved"] ?: 0} 首\n" +
+            "歌词数据 ${grouped["lyrics"] ?: 0} 项 · 歌词绑定 ${grouped["binding"] ?: 0} 项\n" +
+            "评论绑定 ${grouped["commentBinding"] ?: 0} 项 · 逐曲选择 ${grouped["selection"] ?: 0} 项\n" +
+            "显示设置与时间校准\n共 ${files.values.sumOf { it.size } / 1024 + 1} KB" +
+            if (validated.second.has("backgroundImage")) " · 含自定义背景" else ""
     }
 
     fun discardPreview() {
@@ -458,7 +463,7 @@ internal constructor(
                     userCode = "",
                     lastSync = 0,
                     failed = false,
-                    message = "已退出本机 GitHub 登录；本地资料和远端仓库保留。可在 GitHub 撤销应用授权",
+                    message = "已退出 GitHub 登录",
                 )
             }
         }

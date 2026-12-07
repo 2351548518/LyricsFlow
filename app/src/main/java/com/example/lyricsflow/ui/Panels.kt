@@ -95,7 +95,6 @@ private fun SettingRow(title: String, sub: String = "", onClick: () -> Unit) {
 internal fun Toggle(
     title: String,
     checked: Boolean,
-    sub: String = "",
     onChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -105,40 +104,23 @@ internal fun Toggle(
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, fontSize = 15.sp)
-            if (sub.isNotBlank())
-                Text(
-                    sub,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 19.sp,
-                )
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-                thumbContent = { Glyph(if (checked) "check" else "minus", Modifier.size(12.dp)) },
-                colors =
-                    SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        checkedBorderColor = MaterialTheme.colorScheme.primary,
-                        checkedIconColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurface,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                        uncheckedIconColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-            )
-            Text(
-                if (checked) "开" else "关",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(title, Modifier.weight(1f).padding(end = 12.dp), fontSize = 15.sp)
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            thumbContent = { Glyph(if (checked) "check" else "minus", Modifier.size(12.dp)) },
+            colors =
+                SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    checkedBorderColor = MaterialTheme.colorScheme.primary,
+                    checkedIconColor = MaterialTheme.colorScheme.primary,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurface,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                    uncheckedIconColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
+        )
     }
 }
 
@@ -160,16 +142,16 @@ fun MyScreen(
     val syncLabel =
         remember(githubLogin, githubLastSync) {
             when {
-                githubLogin.isBlank() -> "数据保存在本地"
-                githubLastSync <= 0 -> "上次同步：尚未同步"
+                githubLogin.isBlank() -> ""
+                githubLastSync <= 0 -> "尚未同步"
                 else ->
-                    "上次同步：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(githubLastSync))}"
+                    "上次同步 · ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(githubLastSync))}"
             }
         }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp)) {
         item {
             Surface(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border =
@@ -198,48 +180,27 @@ fun MyScreen(
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
-                            Text(
-                                syncLabel,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 5.dp),
-                            )
+                            if (syncLabel.isNotBlank())
+                                Text(syncLabel, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
                         }
                     }
                 }
             }
         }
-        item { Section("聆听与表达") }
-        item { SettingRow("本地歌词库", "保存的歌词，随时重读") { navigate("library") } }
-        item { SettingRow("个性化", "排版、色彩与主题文件") { navigate("appearance") } }
-        item { SettingRow("播放与悬浮窗", "播放状态权限 · 窗口与通知") { navigate("permissions") } }
-        item { SettingRow("歌词与评论来源", "QQ 音乐 · 网易云音乐 · AMLL · LRCLIB") { navigate("sources") } }
-        item { SettingRow("在线翻译", "你的 API、你的模型") { navigate("translation") } }
-        item { Section("数据与支持") }
+        item { SettingRow("GitHub 同步") { navigate("github") } }
+        item { SettingRow("本地歌词库") { navigate("library") } }
+        item { SettingRow("导入、导出与备份") { navigate("data") } }
+        item { SettingRow("个性化") { navigate("appearance") } }
+        item { SettingRow("播放与悬浮窗") { navigate("permissions") } }
+        item { SettingRow("歌词与评论来源") { navigate("sources") } }
+        item { SettingRow("在线翻译") { navigate("translation") } }
         item {
-            SettingRow(
-                "GitHub 同步",
-                if (githubLogin.isBlank()) "可选登录 · 主题、配置与歌词的私有仓库" else "@$githubLogin · 管理私有仓库同步",
-            ) {
-                navigate("github")
-            }
-        }
-        item { SettingRow("导入、导出与备份", "本地文件与数据管理") { navigate("data") } }
-        item { SettingRow("检查更新", "当前版本 v${com.example.lyricsflow.BuildConfig.VERSION_NAME}", checkUpdate) }
-        item { SettingRow("帮助与隐私", "权限说明、接口与兼容边界") { navigate("help") } }
-        item {
-            SettingRow(if (s.demo || s.browsing) "返回实时聆听" else "进入交互预览", "原创示例，不播放音频") {
+            SettingRow(if (s.demo || s.browsing) "返回实时聆听" else "进入交互预览") {
                 if (s.demo || s.browsing) live() else preview()
             }
         }
-        item {
-            Text(
-                "MADE FOR THE WORDS BETWEEN NOTES",
-                Modifier.padding(vertical = 28.dp),
-                fontSize = 9.sp,
-                letterSpacing = 1.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        item { SettingRow("检查更新", "当前版本 v${com.example.lyricsflow.BuildConfig.VERSION_NAME}", checkUpdate) }
+        item { SettingRow("帮助与隐私") { navigate("help") } }
     }
 }
 
@@ -398,23 +359,11 @@ fun SearchSheet(
                     .padding(horizontal = 24.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text("寻找这首歌", fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (current != null) "核对歌名、歌手和专辑，再确认匹配。" else "浏览真实歌词与评论；不会播放音频。",
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
-                )
+                Text("寻找这首歌", Modifier.padding(bottom = 16.dp), fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
                 FlowProviderRow(providers, source) {
                     source = it
                     invalidate()
                 }
-                if (source == Provider.LRCLIB)
-                    Text("LRCLIB 社区记录可能包含罗马音，候选会标注文字类型。可能没有中文译文；评论仍来自 QQ／网易云。", fontSize = 12.sp)
-                if (source == Provider.AMLL)
-                    Text(
-                        "搜索 AMLL 仓库索引，按需读取 TTML；官方直连失败时使用上游列出的 amlldb.bikonoo.com 镜像。支持逐字、译文和罗马音，评论来源独立选择。",
-                        fontSize = 12.sp,
-                    )
                 OutlinedTextField(
                     query,
                     {
@@ -422,7 +371,7 @@ fun SearchSheet(
                         invalidate()
                     },
                     label = { Text("歌曲 / 歌手") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     singleLine = true,
                 )
                 FlowButton(
@@ -440,7 +389,7 @@ fun SearchSheet(
                     }
                     Text(if (busy) "正在搜索…" else "搜索歌曲")
                 }
-                Toggle("扩展歌名与别名", expanded, "支持近似关键词并按相似度排序；开启后还会尝试去掉译名、仅搜当前歌名。") {
+                Toggle("扩展歌名与别名", expanded) {
                     expanded = it
                     invalidate()
                 }
@@ -448,17 +397,6 @@ fun SearchSheet(
                     Text(if (manual) "收起手动绑定" else "使用歌曲链接／ID 绑定")
                 }
                 if (manual) {
-                    Text(
-                        when (source) {
-                            Provider.QQ -> "填写 QQ 音乐歌曲链接中的 songmid（例如 0039MnYb0qxYhV）"
-                            Provider.NETEASE -> "填写网易云歌曲链接或数字 ID（例如 186016）"
-                            Provider.AMLL ->
-                                "填写 AMLL 原始 TTML 文件名，或库中收录的网易云 ID、QQ songmid、Spotify ID／歌曲链接"
-                            else -> "填写 LRCLIB 数字记录 ID 或 /api/get/<id> 链接"
-                        },
-                        fontSize = 12.sp,
-                        lineHeight = 19.sp,
-                    )
                     OutlinedTextField(
                         id,
                         { id = it },
@@ -535,7 +473,9 @@ fun SearchSheet(
                     Text(note, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
                 if (rows.isNotEmpty())
                     Text(
-                        "已显示 ${rows.size} 首" + (total?.let { " · 原关键词约 $it 首" } ?: ""),
+                        "已显示 ${rows.size} 首" +
+                            if (rows.size >= 300) " · 请缩小搜索范围"
+                            else total?.let { " · 原关键词约 $it 首" }.orEmpty(),
                         fontSize = 12.sp,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
@@ -557,7 +497,6 @@ fun SearchSheet(
                         select(t)
                     }
                 }
-                if (rows.size >= 300) Text("已显示 300 首，请缩小关键词继续查找。", fontSize = 12.sp)
                 Spacer(Modifier.height(28.dp))
             }
         }
@@ -646,15 +585,15 @@ fun CommentsScreen(graph: AppGraph, pinned: Track?, initial: Track?, back: () ->
         fetch(true)
     }
     DisposableEffect(Unit) { onDispose { selectedJob?.cancel() } }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { PageTitle("听听共鸣", pinned?.let { "${it.title} · ${it.artist}" } ?: "先选择一首歌") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { PageTitle("听听共鸣", pinned?.let { "${it.title} · ${it.artist}" }.orEmpty()) }
         if (pinned != null && current.playback.track?.key != pinned.key)
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("正在阅读进入页面时的歌曲。播放已切换，可返回首页查看新歌。", Modifier.padding(14.dp), fontSize = 12.sp)
+                    Text("播放已切换，当前显示原歌曲评论", Modifier.padding(14.dp), fontSize = 12.sp)
                 }
             }
         item {
@@ -681,14 +620,6 @@ fun CommentsScreen(graph: AppGraph, pinned: Track?, initial: Track?, back: () ->
                 }
             }
         }
-        item {
-            Text(
-                "${provider.label} · 只读评论 · 不支持发布或点赞",
-                Modifier.padding(bottom = 16.dp),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         items(comments, key = { provider.name + it.id }) { c -> FlowCommentCard(c) }
         if (busy)
             item {
@@ -711,15 +642,6 @@ fun CommentsScreen(graph: AppGraph, pinned: Track?, initial: Track?, back: () ->
                 TextButton(onClick = { fetch() }, modifier = Modifier.fillMaxWidth()) {
                     Text("加载更多")
                 }
-            }
-        if (!more && comments.isNotEmpty() && !busy)
-            item {
-                Text(
-                    "共鸣暂时读到这里。",
-                    Modifier.padding(vertical = 28.dp),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
     }
     if (search)
@@ -753,7 +675,7 @@ fun Appearance(
     background: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageTitle("个性化", "文字的样子，也是聆听的一部分。")
+        PageTitle("个性化")
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -795,7 +717,7 @@ fun Appearance(
             graph.preferences(s.prefs.copy(romanizationSize = it))
         }
         Toggle("显示中文译文", s.prefs.translation) { graph.preferences(s.prefs.copy(translation = it)) }
-        Toggle("显示罗马音", s.prefs.romanization, "已有注音优先保留；授权后补全注音及原文、中文的词组对应，可能产生服务费用") {
+        Toggle("显示罗马音", s.prefs.romanization) {
             graph.preferences(s.prefs.copy(romanization = it))
         }
         Section("色彩与显示")
@@ -803,13 +725,7 @@ fun Appearance(
         Choice(listOf("跟随封面", "苔绿", "陶土", "雾紫", "海蓝"), paletteValues.indexOf(s.prefs.palette)) {
             graph.preferences(s.prefs.copy(palette = paletteValues[it]))
         }
-        Text(
-            if (s.prefs.palette == 4 && s.playback.artwork == null) "暂无歌曲封面，暂用柔和海蓝。播放时自动更新。"
-            else "跟随封面：保留 RGB 均值作为主题基色，提取封面多色生成柔和流动渐变，并校正文字对比度。",
-            fontSize = 12.sp,
-            lineHeight = 19.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.height(8.dp))
         Choice(
             listOf("跟随系统", "浅色", "深色"),
             listOf("system", "light", "dark").indexOf(s.prefs.dark),
@@ -817,7 +733,7 @@ fun Appearance(
             graph.preferences(s.prefs.copy(dark = listOf("system", "light", "dark")[it]))
         }
         Toggle("减少动态效果", s.prefs.reduced) { graph.preferences(s.prefs.copy(reduced = it)) }
-        Toggle("动画网状渐变", s.prefs.coverMesh, "跟随封面时缓慢流动；暂停、后台或减少动态效果时静止") {
+        Toggle("动画网状渐变", s.prefs.coverMesh) {
             graph.preferences(s.prefs.copy(coverMesh = it))
         }
         Section("歌词背景")
@@ -843,12 +759,6 @@ fun Appearance(
             modifier =
                 Modifier.testTag("cover-blur-slider").semantics { contentDescription = "封面模糊程度" },
         )
-        Text(
-            "控制封面中心的模糊程度，四周自动柔化并融入背景。0 关闭图片模糊，歌词始终保持清晰。",
-            fontSize = 12.sp,
-            lineHeight = 19.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Section("主题文件")
         Text(style?.let { "当前主题：${it.name}" } ?: "当前主题：内置柔和", fontSize = 13.sp)
         Row {
@@ -856,12 +766,6 @@ fun Appearance(
             TextButton(onClick = export) { Text("导出主题") }
             TextButton(onClick = { apply(StyleCodec.parse(StyleCodec.preset())) }) { Text("重置主题") }
         }
-        Text(
-            "导入主题只执行原生声明式配置，支持字体、布局及白名单时间轴动画；不执行脚本。",
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -870,16 +774,16 @@ fun Appearance(
 fun PermissionSettings(s: ScreenState, graph: AppGraph, overlay: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageTitle("播放与悬浮窗", "为歌词打开一扇小窗。")
-        SettingRow("播放状态权限", "通过通知使用权访问音乐 MediaSession；不读取或存储聊天通知。") {
+        PageTitle("播放与悬浮窗")
+        SettingRow("播放状态权限") {
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         val live = !s.demo && !s.browsing && s.playback.track != null
         SettingRow(
             if (live) "已连接 ${playbackAppName(s.playback.packageName)}" else "等待本机播放器",
             if (live)
-                "${s.playback.track!!.title} · ${if (s.playback.playing) "正在播放" else "已暂停"}；点击重新检测"
-            else "授予通知使用权并在音乐 App 中播放歌曲。Spotify 本机连接无需登录授权或 API Key。点击重新检测。",
+                "${s.playback.track!!.title} · ${if (s.playback.playing) "正在播放" else "已暂停"}"
+            else "开启播放状态权限后播放歌曲",
         ) {
             graph.live()
             graph.playback.connect()
@@ -892,16 +796,10 @@ fun PermissionSettings(s: ScreenState, graph: AppGraph, overlay: () -> Unit) {
         ) {
             graph.preferences(s.prefs.copy(playbackApp = pkgs[it]))
         }
-        Text(
-            "自动选择优先正在播放的 Spotify，其次选择本机音乐会话。播放器需提供曲目与进度。",
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-            modifier = Modifier.padding(top = 8.dp),
-        )
         Section("桌面悬浮窗")
-        Toggle("开启悬浮歌词", s.overlay, "需要显示在其他应用上层权限") { overlay() }
+        Toggle("开启悬浮歌词", s.overlay) { overlay() }
         if (s.overlay)
-            SettingRow(if (s.locked) "解锁悬浮窗" else "锁定并穿透悬浮窗", "也可在常驻通知中控制") {
+            SettingRow(if (s.locked) "解锁悬浮窗" else "锁定并穿透悬浮窗") {
                 context.startService(
                     Intent(context, LyricsOverlayService::class.java)
                         .setAction(LyricsOverlayService.LOCK)
@@ -927,13 +825,7 @@ fun PermissionSettings(s: ScreenState, graph: AppGraph, overlay: () -> Unit) {
         Toggle("悬浮窗显示译文", s.prefs.overlayTranslation) {
             graph.preferences(s.prefs.copy(overlayTranslation = it))
         }
-        Text(
-            "锁屏或熄屏隐藏；暂停保留当前歌词，5 分钟后隐藏，恢复播放时再次显示。关闭后需主动重新开启。",
-            Modifier.padding(vertical = 20.dp),
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -946,18 +838,13 @@ fun TranslationSettings(s: ScreenState, graph: AppGraph) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
-        PageTitle("在线翻译", "使用你信任的 OpenAI 兼容服务。")
-        Text(
-            "仅向你设置的服务发送歌词文本及行 ID。可能产生费用。Key 通过 Android Keystore 加密保存，不进入备份或日志。",
-            fontSize = 13.sp,
-            lineHeight = 22.sp,
-        )
+        PageTitle("在线翻译")
         OutlinedTextField(
             url,
             { url = it },
-            label = { Text("API Base URL（包含 /v1，如服务要求）") },
+            label = { Text("OpenAI 兼容 API 地址") },
             placeholder = { Text("https://api.example.com/v1") },
-            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+            modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
         OutlinedTextField(
@@ -970,12 +857,12 @@ fun TranslationSettings(s: ScreenState, graph: AppGraph) {
         OutlinedTextField(
             key,
             { key = it },
-            label = { Text("API Key（留空保留已保存的 Key）") },
+            label = { Text("API Key（留空保留）") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             singleLine = true,
         )
-        Toggle("同意发送歌词并承担服务费用", consent) { consent = it }
+        Toggle("同意发送歌词以翻译和注音，服务可能收费", consent) { consent = it }
         FlowButton(
             onClick = {
                 runCatching {
@@ -998,23 +885,22 @@ fun TranslationSettings(s: ScreenState, graph: AppGraph) {
         ) {
             Text("保存并${if(consent)"启用自动翻译" else "关闭翻译授权"}")
         }
-        Toggle("自动翻译缺失的译文", s.prefs.autoTranslate, "仅已授权时生效；应用内每日不限字符数与请求次数") {
+        Toggle("自动翻译缺失的译文", s.prefs.autoTranslate) {
             graph.preferences(s.prefs.copy(autoTranslate = it))
         }
         FlowOutlinedButton(
             onClick = {
                 val captured = graph.state.value
-                val hash = captured.lyrics?.hash
+                val lyrics = captured.lyrics
                 val tk = captured.playback.track?.key
                 scope.launch {
                     busy = true
                     try {
                         val rows = graph.translate(captured)
                         val applied =
-                            hash != null &&
+                            lyrics != null &&
                                 tk != null &&
-                                captured.lyrics != null &&
-                                graph.applyTranslation(rows, hash, tk, captured.lyrics.source)
+                                graph.applyTranslation(rows, lyrics.hash, tk, lyrics.source)
                         graph.message(if (applied) "译文已完成并缓存" else "歌曲或来源已切换，未覆盖当前歌词")
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -1038,12 +924,7 @@ fun TranslationSettings(s: ScreenState, graph: AppGraph) {
         ) {
             Text("清除 API Key 并撤回同意")
         }
-        Text(
-            "译文与罗马音共用上述服务和授权，生成的标注随用户数据备份与同步。开启罗马音时，可为已有或缺失注音的歌词生成原文、读音与中文的词组对应；已有整句译文保留，词组释义可能与整句措辞不同。一次提交整首歌，应用不按行数或字符数拆批，实际容量由所选模型决定；失败不自动无限重试。",
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -1051,21 +932,15 @@ fun TranslationSettings(s: ScreenState, graph: AppGraph) {
 fun SourceSettings(s: ScreenState, graph: AppGraph, search: () -> Unit) {
     var url by remember { mutableStateOf(s.prefs.gateway) }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
-        PageTitle("歌词与评论来源", "先找到同一首歌，再读懂同一种心情。")
-        Text("QQ 音乐、网易云音乐使用独立适配器。歌词与评论来源可分别选择，接口异常时不会展示伪造评论。", fontSize = 13.sp, lineHeight = 22.sp)
-        Spacer(Modifier.height(16.dp))
-        SettingRow("搜索与手动匹配", "通过歌名、歌手、网易云 ID 或 QQ songmid 确认歌曲", search)
-        Section("网易云可选网关")
-        Text(
-            "留空直连。可配置兼容 api-enhanced 的 HTTPS 服务，使用 /search、/lyric/new、/comment/hot、/comment/music。自行配置的服务会收到歌曲检索信息。",
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-        )
+        PageTitle("歌词与评论来源")
+        SettingRow("搜索与手动匹配", onClick = search)
+        Section("网易云网关")
         OutlinedTextField(
             url,
             { url = it },
-            label = { Text("网易云 HTTPS Base URL（可选）") },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            label = { Text("HTTPS 地址") },
+            supportingText = { Text("兼容 api-enhanced · 留空直连") },
+            modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
         Spacer(Modifier.height(16.dp))
@@ -1080,12 +955,7 @@ fun SourceSettings(s: ScreenState, graph: AppGraph, search: () -> Unit) {
         ) {
             Text("保存来源设置")
         }
-        Section("当前能力")
-        Text(
-            "自动匹配顺序：QQ 音乐 → 网易云音乐 → AMLL → LRCLIB。\nQQ：songmid 歌词、数字 songid 评论、搜索。\n网易云：搜索、逐行歌词、译文、罗马音与评论。\nAMLL：官方仓库索引与 TTML 逐字歌词，可能含译文、罗马音及背景人声，不提供评论。\nLRCLIB：补充歌词，不提供评论。\n\n手动选择歌词源只查询所选来源。不内置 Cookie 或第三方账号；不通过接口下载音乐。",
-            fontSize = 13.sp,
-            lineHeight = 23.sp,
-        )
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -1100,25 +970,18 @@ fun DataSettings(
     var confirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageTitle("数据与文件", "喜欢的文字，可以留在身边。")
+        PageTitle("数据与文件")
         SettingRow("导入歌词", "LRC · YRC · TTML · .lflyrics.json", import)
-        SettingRow("导出当前歌词包", "保留原文、译文与逐字时间轴") { export(false) }
-        SettingRow("导出当前 LRC", "导出原文的逐行时间戳") { export(true) }
-        SettingRow("导出本地备份", "歌词、绑定、主题；不含 Key 或系统权限", backup)
-        SettingRow("恢复本地备份", "校验内容后确认合并", restore)
-        SettingRow("清理网络缓存", "保留保存的歌词和导入文件") { confirm = true }
-        Text(
-            "系统文件选择器用于导入导出，不申请所有文件访问权限。请自行备份重要资料。",
-            Modifier.padding(vertical = 24.dp),
-            fontSize = 12.sp,
-            lineHeight = 20.sp,
-        )
+        SettingRow("导出当前歌词包") { export(false) }
+        SettingRow("导出当前 LRC") { export(true) }
+        SettingRow("导出本地备份", onClick = backup)
+        SettingRow("恢复本地备份", onClick = restore)
+        SettingRow("清理网络缓存") { confirm = true }
     }
     if (confirm)
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("清理网络缓存？") },
-            text = { Text("已保存的歌词、手动绑定和主题会保留。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1152,11 +1015,11 @@ fun Library(graph: AppGraph, open: (Track, Lyrics) -> Unit) {
             }
     }
     LazyColumn(Modifier.fillMaxSize()) {
-        item { PageTitle("本地歌词库", "把喜欢的歌词，留给下次聆听。") }
+        item { PageTitle("本地歌词库") }
         if (rows.isEmpty())
             item {
                 Text(
-                    "暂时没有保存的歌词。\n在首页点击爱心即可保存当前歌词。",
+                    "暂无已保存歌词",
                     fontSize = 14.sp,
                     lineHeight = 24.sp,
                     modifier = Modifier.padding(vertical = 30.dp),
@@ -1181,7 +1044,6 @@ fun Library(graph: AppGraph, open: (Track, Lyrics) -> Unit) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("从歌词库移除「${t.title}」？") },
-            text = { Text("只移除保存的副本，来源绑定和时间偏移会保留。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1201,24 +1063,24 @@ fun Library(graph: AppGraph, open: (Track, Lyrics) -> Unit) {
 }
 
 @Composable
-fun HelpScreen(page: String) {
+fun HelpScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageTitle("帮助与隐私", "LyricsFlow · 原生 Android")
-        Section("如何开始")
+        PageTitle("帮助与隐私")
+        Section("播放与歌词")
         Text(
-            "1. 在「播放与悬浮窗」授予通知使用权。\n2. 在 Spotify 或其他支持的本机播放器中播放歌曲。\n3. 返回首页，确认歌词来源；匹配失败时搜索或填写歌曲 ID。\n4. 开启悬浮窗后，可拖动、缩放，并在通知中锁定或关闭。",
+            "在「播放与悬浮窗」开启通知使用权后播放歌曲。自动匹配依次查询 QQ 音乐、网易云、AMLL、LRCLIB，优先恢复逐曲选择。",
             fontSize = 14.sp,
             lineHeight = 26.sp,
         )
         Section("数据与隐私")
         Text(
-            "仅访问音乐应用的 MediaSession 曲目和进度，不读取聊天通知正文。网络请求发送必要的歌曲信息和所选来源 ID。在线翻译仅在你配置并同意后主动触发。\n\n密钥使用设备 Keystore 加密，备份不含凭证；本地数据库保存歌词、绑定和缓存。不采集设备分析数据。",
+            "播放状态权限用于读取音乐会话的歌曲与进度。授权后，歌词可发送至你配置的服务以生成译文和注音。API Key 和 GitHub Token 加密保存在本机。",
             fontSize = 13.sp,
             lineHeight = 24.sp,
         )
-        Section("兼容边界")
+        Section("来源与同步")
         Text(
-            "QQ 和网易云使用非官方接口，可用性受地区、网络与平台调整影响。同步精度取决于播放器提供的进度。没有真实逐字时间戳时仅逐行同步。预览模式为自有测试文本，不播放音频。\n\nGitHub 为可选登录，手动同步到个人私有仓库。Token 通过 Android Keystore 加密，不进入备份；退出不会删除远端文件。远程 Spotify、自动生成注音仍未提供。",
+            "QQ 音乐与网易云使用非官方接口。配置网易云网关后，歌曲查询会发送到该网关。GitHub 同步由你手动确认，资料保存到所选私有仓库。",
             fontSize = 13.sp,
             lineHeight = 24.sp,
         )

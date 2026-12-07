@@ -96,7 +96,7 @@ class AutomaticMatchingTest {
             }
             await { !graph.state.value.busy && graph.state.value.lyrics != null }
             assertEquals(Provider.NETEASE, graph.state.value.source)
-            assertTrue(graph.state.value.matchNotice.contains("已重新自动匹配到 网易云音乐"))
+            assertTrue(graph.state.value.toast.contains("已重新自动匹配到 网易云音乐"))
             report(
                 "Preferred QQ rejected unknown mizuki alias; AppGraph automatically used NetEase and displayed fallback notice"
             )

@@ -446,10 +446,10 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
         val busyText =
             when (action) {
                 "select" -> "正在切换到 ${requested?.label}…"
-                "bind" -> "正在确认 ${requested?.label} 的这条歌词…"
-                "refresh" -> "正在刷新 ${requested?.label} 的当前记录…"
-                "auto" -> "正在按顺序重新匹配…"
-                else -> "正在恢复这首歌的歌词选择…"
+                "bind" -> "正在绑定 ${requested?.label} 歌词…"
+                "refresh" -> "正在刷新 ${requested?.label} 歌词…"
+                "auto" -> "正在重新匹配…"
+                else -> "正在匹配歌词…"
             }
         mutable.update {
             it.copy(
@@ -472,10 +472,8 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
                 }
             mutable.update {
                 val kept = it.lyrics?.source
-                val text =
-                    "$label：$reason" +
-                        if (kept != null) "；仍显示 ${kept.label} 歌词。可在歌曲匹配中确认记录。"
-                        else "；可在歌曲匹配中搜索或手动绑定。"
+                val text = "$label（$reason）" +
+                    if (kept != null) "，仍显示 ${kept.label} 歌词" else ""
                 it.copy(
                     busy = false,
                     source = kept ?: target,
@@ -603,16 +601,13 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
                         else remove("source:${track.key}")
                     }
                     .apply()
-                val notice =
-                    found.notice.ifBlank {
-                        when {
-                            action == "select" || action == "bind" -> "已记住这首歌的 ${actual.label} 歌词选择"
-                            action == "refresh" -> "已刷新 ${actual.label} 的当前记录"
-                            action == "auto" -> "已重新自动匹配到 ${actual.label}"
-                            pinned != null -> "已恢复这首歌的 ${actual.label} 歌词选择"
-                            actual != target -> "${target.label} 未取得可用匹配，已自动使用 ${actual.label}"
-                            else -> ""
-                        }
+                val feedback =
+                    if (found.notice.isNotBlank()) ""
+                    else when (action) {
+                        "select", "bind" -> "已保存 ${actual.label} 歌词选择"
+                        "refresh" -> "已刷新 ${actual.label} 歌词"
+                        "auto" -> "已重新自动匹配到 ${actual.label}"
+                        else -> ""
                     }
                 mutable.update {
                     it.copy(
@@ -622,7 +617,8 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
                         busy = false,
                         delay = offset(track, actual),
                         message = if (found.cached) "已载入本地歌词" else "",
-                        matchNotice = notice,
+                        matchNotice = found.notice,
+                        toast = feedback.ifBlank { it.toast },
                         selectionMode = mode,
                         requestedSource = null,
                         saved = saved,
@@ -714,7 +710,8 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
                             source = Provider.LOCAL,
                             busy = false,
                             message = "已导入本地歌词",
-                            matchNotice = "已记住本曲的本地歌词",
+                            matchNotice = "",
+                            toast = "已导入本地歌词",
                             selectionMode = "record",
                             requestedSource = null,
                         )

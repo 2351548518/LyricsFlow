@@ -87,7 +87,9 @@ class AuditStateTest {
             f.play(song)
             f.main { f.graph.selectSource(Provider.QQ) }
             f.waitFor()
-            assertTrue(f.graph.state.value.matchNotice.isNotBlank())
+            assertEquals("source", f.graph.state.value.selectionMode)
+            assertEquals("", f.graph.state.value.matchNotice)
+            assertTrue(f.graph.state.value.toast.contains("歌词选择"))
             f.main { f.graph.preview() }
             assertEquals("", f.graph.state.value.matchNotice)
             assertEquals("auto", f.graph.state.value.selectionMode)

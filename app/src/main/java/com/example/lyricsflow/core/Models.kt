@@ -109,6 +109,11 @@ data class Lyrics(
         if ((1 until starts.size).all { starts[it - 1] <= starts[it] }) starts to indices else null
     }
 
+    internal fun hasTimedLineAfter(position: Long): Boolean {
+        val (starts) = timeline ?: return lines.any { it.start?.let { start -> start > position } == true }
+        return starts.lastOrNull()?.let { it > position } == true
+    }
+
     fun active(position: Long): Int {
         val (starts, indices) = timeline ?: return lines.indexOfLast { it.start != null && it.start <= position }
         var low = 0

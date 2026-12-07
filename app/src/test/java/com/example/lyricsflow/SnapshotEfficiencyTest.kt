@@ -36,10 +36,10 @@ class SnapshotEfficiencyTest {
     @Test fun overlayKeysCannotCollideWhenTextAndTranslationBoundariesChange() {
         val prefs = Preferences()
         val first = Line(0, 1000, "ab", translation = "c")
-        val second = Line(1000, 2000, "a", translation = "bc")
-        val a = OverlayRenderKey("ab", first, -1, prefs, "")
-        assertNotEquals(a, OverlayRenderKey("a", second, -1, prefs, ""))
-        assertEquals(a, OverlayRenderKey("ab", first.copy(), -1, prefs, ""))
+        val second = first.copy(text = "a", translation = "bc")
+        val a = OverlayRenderKey(first, -1, prefs, "")
+        assertNotEquals(a, OverlayRenderKey(second, -1, prefs, ""))
+        assertEquals(a, OverlayRenderKey(first.copy(), -1, prefs, ""))
         assertNotEquals(a, a.copy(preferences = prefs.copy(overlayAlpha = 0f)))
     }
 }

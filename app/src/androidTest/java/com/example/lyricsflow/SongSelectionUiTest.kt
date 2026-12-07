@@ -15,7 +15,7 @@ class SongSelectionUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun sourceDialogExplainsRefreshAndFailedSwitchOpensTheRequestedProvider() {
+    fun sourceDialogShowsActionsAndFailedSwitchOpensTheRequestedProvider() {
         val f = ChoiceFixture()
         try {
             val t = f.song()
@@ -26,7 +26,8 @@ class SongSelectionUiTest {
             compose.onNodeWithContentDescription("刷新当前来源歌词与缺失封面").assertIsDisplayed()
             compose.onNodeWithText("QQ 音乐").performClick()
             compose.onNodeWithText("重新自动匹配").assertIsDisplayed()
-            compose.onNodeWithText("刷新会重新获取当前来源的当前记录，并补取缺失封面，不更换来源。重新自动匹配成功后会解除本曲的固定选择。").assertExists()
+            compose.onNodeWithText("自动尝试其他歌词源").assertIsDisplayed()
+            compose.onNodeWithText("刷新会重新获取", substring = true).assertDoesNotExist()
             capture("source-actions")
             f.backend.failures += Provider.LRCLIB
             compose.onNodeWithText("LRCLIB").performClick()

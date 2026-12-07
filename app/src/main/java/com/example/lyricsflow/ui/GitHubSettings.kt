@@ -57,7 +57,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        PageTitle("GitHub 同步", "让你的主题与歌词，在设备之间流动。手动同步到个人私有仓库。")
+        PageTitle("GitHub 同步")
         SyncCard(if (s.login.isBlank()) "连接 GitHub" else "已登录 @${s.login}") {
             if (s.login.isBlank()) {
                 OutlinedTextField(
@@ -68,12 +68,6 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     singleLine = true,
                     enabled = !s.busy,
                 )
-                Text(
-                    "这里只填写公开 Client ID。无需 Client Secret，也不会在 App 中索取 GitHub 密码。",
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 FlowOutlinedButton(
                     onClick = { instructions = !instructions },
                     modifier = Modifier.fillMaxWidth(),
@@ -82,7 +76,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 }
                 if (instructions) {
                     Text(
-                        "1. 打开 GitHub → Settings → Developer settings → OAuth Apps → New OAuth App。\n2. 名称填写 LyricsFlow；Homepage URL 填你的项目或个人主页。\n3. Callback URL 可填写同一主页的 HTTPS 地址。本方案使用 Device Flow，不会调用这个回调。\n4. 勾选 Enable Device Flow；允许保留默认的到期 Token 设置。\n5. 注册后复制 Client ID 到上方，保存并登录。不要复制 Client Secret。",
+                        "创建 OAuth App，Homepage URL 和 Callback URL 可填你自己的 HTTPS 主页。启用 Enable Device Flow，再将公开的 Client ID 填到上方。",
                         fontSize = 13.sp,
                         lineHeight = 22.sp,
                     )
@@ -94,7 +88,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     }
                 }
                 Text(
-                    "授权将申请 repo 权限，可访问你有权限的公开和私有仓库，权限并非只限此同步仓库。LyricsFlow 仅操作你选择的个人私有仓库中的 lyricsflow 目录。",
+                    "GitHub 会授予可访问的公开及私有仓库读写权限。LyricsFlow 用它同步所选私有仓库。",
                     fontSize = 13.sp,
                     lineHeight = 21.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -114,12 +108,6 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     Text("保存并登录 GitHub")
                 }
             } else {
-                Text(
-                    "凭证通过 Android Keystore 加密，仅保存在本机。",
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 FlowOutlinedButton(
                     onClick = { signingOut = true },
                     enabled = !s.busy,
@@ -156,7 +144,6 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 ) {
                     Text("复制验证码并打开 GitHub 授权")
                 }
-                Text("授权后返回 App 等待结果。验证码过期或取消后，重新登录即可。", fontSize = 13.sp, lineHeight = 20.sp)
             }
             if (s.busy && s.login.isBlank()) {
                 FlowOutlinedButton(
@@ -167,24 +154,28 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 }
             }
         }
-        Surface(
-            color =
-                if (s.failed || localError.isNotBlank()) MaterialTheme.colorScheme.errorContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor =
-                if (s.failed || localError.isNotBlank()) MaterialTheme.colorScheme.onErrorContainer
-                else MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(localError.ifBlank { s.message }, fontSize = 14.sp, lineHeight = 22.sp)
-                if (s.lastSync > 0)
-                    Text(
-                        "上次成功：${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(s.lastSync))}",
-                        fontSize = 12.sp,
-                    )
+        val message = localError.ifBlank { s.message }
+        if (s.busy || message.isNotBlank() || s.lastSync > 0) {
+            val failed = s.failed || localError.isNotBlank()
+            Surface(
+                color =
+                    if (failed) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor =
+                    if (failed) MaterialTheme.colorScheme.onErrorContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (message.isNotBlank()) Text(message, fontSize = 14.sp, lineHeight = 22.sp)
+                    if (s.lastSync > 0)
+                        Text(
+                            "上次同步 · ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(s.lastSync))}",
+                            fontSize = 12.sp,
+                        )
+                }
             }
         }
         if (s.login.isNotBlank()) {
@@ -197,7 +188,6 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                     },
                     Modifier.fillMaxWidth(),
                     label = { Text("仓库名称") },
-                    supportingText = { Text("${s.login}/$repository · 不存在时创建为私有") },
                     singleLine = true,
                     enabled = !s.busy,
                 )
@@ -208,17 +198,9 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 ) {
                     Text(if (s.connected) "重新检查私有仓库" else "连接 / 创建私有仓库")
                 }
-                if (s.connected)
-                    Text("✓ 已连接私有仓库", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             SyncCard("同步资料") {
-                Text(
-                    "包含主题文件、显示设置、逐曲来源、时间偏移、本地歌词及译文（包括已缓存的歌词数据）。评论缓存、播放历史、API Key、GitHub Token、翻译服务地址与授权状态不上传。",
-                    fontSize = 13.sp,
-                    lineHeight = 22.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Toggle("同时上传自定义背景", s.includeBackground, "默认关闭；仓库中的资料以普通文件保存，并非端到端加密") {
+                Toggle("同时上传自定义背景", s.includeBackground) {
                     sync.includeBackground(it)
                 }
                 FlowButton(
@@ -235,12 +217,6 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 ) {
                     Text("下载云端资料并预览")
                 }
-                Text(
-                    "新设备先下载合并，再上传。相同 ID 采用云端版本，本地独有项保留；恢复前自动保存一份本机备份。当前为手动快照同步，不同步删除操作。",
-                    fontSize = 13.sp,
-                    lineHeight = 22.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 TextButton(
                     onClick = { open("https://github.com/${s.login}/${s.repository}") },
                     enabled = s.connected && !s.busy,
@@ -249,27 +225,22 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
                 }
             }
         }
-        if (s.hasRecovery)
-            SyncCard("恢复前的安全副本") {
-                Text("保留最近一次云端恢复前的本机资料。导出后可通过“导入、导出与备份”恢复。", fontSize = 13.sp, lineHeight = 21.sp)
-                FlowOutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            runCatching {
-                                export(
-                                    "LyricsFlow-before-GitHub.lfbackup.zip",
-                                    sync.recoveryBytes(),
-                                )
-                            }
-                                .onFailure { localError = "读取恢复前备份失败" }
+        if (s.hasRecovery) {
+            FlowOutlinedButton(
+                onClick = {
+                    scope.launch {
+                        runCatching {
+                            export("LyricsFlow-before-GitHub.lfbackup.zip", sync.recoveryBytes())
                         }
-                    },
-                    enabled = !s.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("导出恢复前备份")
-                }
+                            .onFailure { localError = "读取恢复前备份失败" }
+                    }
+                },
+                enabled = !s.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("导出恢复前备份")
             }
+        }
     }
     if (s.uploadPreview.isNotBlank())
         AlertDialog(
@@ -277,7 +248,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
             title = { Text("上传到私有仓库？") },
             text = {
                 Text(
-                    "${s.login}/${s.repository}\n\n${s.uploadPreview}\n\n仅更新 lyricsflow 目录，Git 历史保留旧版本。请确认这些资料可以保存在 GitHub。"
+                    "${s.login}/${s.repository}\n\n${s.uploadPreview}\n\n资料以普通文件存入 GitHub，Git 历史会保留旧版本。"
                 )
             },
             confirmButton = { TextButton(onClick = sync::publish) { Text("确认上传") } },
@@ -289,7 +260,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
             title = { Text("合并云端资料？") },
             text = {
                 Text(
-                    "${s.downloadPreview}\n\n相同 ID 的歌词、绑定和主题会被云端版本覆盖，本地独有项保留。显示设置按云端恢复；自动翻译和付费授权会关闭。先保存恢复前备份，再应用。"
+                    "${s.downloadPreview}\n\n云端资料将覆盖同 ID 项并恢复显示设置。恢复后需重新授权在线翻译。"
                 )
             },
             confirmButton = { TextButton(onClick = sync::restore) { Text("备份本机并合并") } },
@@ -299,7 +270,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
         AlertDialog(
             onDismissRequest = { signingOut = false },
             title = { Text("退出 GitHub？") },
-            text = { Text("删除本机登录凭证；本地资料、恢复副本和远端仓库保留。若要撤销 GitHub 端的授权，请使用“查看或撤销 GitHub 授权”。") },
+            text = { Text("退出将清除本机登录凭证。") },
             confirmButton = {
                 TextButton(
                     onClick = {
