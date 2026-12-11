@@ -2,10 +2,13 @@ package com.example.lyricsflow
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.lyricsflow.core.*
-import java.net.URISyntaxException
+import com.example.lyricsflow.data.ApiFailure
+import com.example.lyricsflow.data.MusicHttp
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -17,7 +20,13 @@ class TranslationPolicyTest {
     fun legacyDailyCountersDoNotBlockWholeSongTranslation(): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as LyricsFlowApp
-        val graph = AppGraph(app)
+        val baseUrl = "https://model.example.test/v1"
+        val requestedUrl = AtomicReference<String>()
+        val transportFailure = IOException("Test transport stopped before sending a request")
+        val graph = AppGraph(app, monitorPlayback = false, musicHttp = MusicHttp { url ->
+            requestedUrl.set(url.toString())
+            throw transportFailure
+        })
         val previous = graph.state.value.prefs
         val previousSecret = graph.secrets.read()
         val settings = app.getSharedPreferences("settings", 0)
@@ -46,12 +55,10 @@ class TranslationPolicyTest {
                     state.value.copy(
                         lyrics = Lyrics(longSong, Provider.LOCAL)
                     )
-                // A malformed authority reaches request validation after accounting, without
-                // making any network connection or sending a real credential.
                 graph.secrets.write("local-test-placeholder")
                 graph.preferences(
                     previous.copy(
-                        translationUrl = "https://",
+                        translationUrl = baseUrl,
                         model = "test",
                         consent = true,
                         autoTranslate = false,
@@ -59,10 +66,8 @@ class TranslationPolicyTest {
                 )
             }
             val error = runCatching { graph.translate() }.exceptionOrNull()
-            assertTrue(
-                "Expected local URI validation, not a daily quota rejection: $error",
-                error is URISyntaxException,
-            )
+            assertSame("The whole-song request must reach the configured endpoint", transportFailure, (error as? ApiFailure)?.cause)
+            assertEquals("$baseUrl/chat/completions", requestedUrl.get())
             assertEquals(21, settings.getInt(callsKey, 0))
             assertEquals("All missing lines, including the >4000-char line, must be in one request", 20000 + pendingChars, settings.getInt(charsKey, 0))
         } finally {

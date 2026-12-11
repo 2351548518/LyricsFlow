@@ -1,6 +1,7 @@
 package com.example.lyricsflow.data
 
 import com.example.lyricsflow.core.*
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
@@ -11,7 +12,13 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-class ApiFailure(message: String) : Exception(message)
+class ApiFailure(message: String, val httpStatus: Int? = null, cause: Throwable? = null) : Exception(message, cause)
+
+internal fun modelApiUri(baseUrl: String): URI? =
+    runCatching { URI(baseUrl) }.getOrNull()?.takeIf {
+        it.scheme == "https" && !it.host.isNullOrBlank() &&
+            it.userInfo == null && it.query == null && it.fragment == null
+    }
 
 class MusicApi internal constructor(private val store: Store, private val http: MusicHttp) : LyricsLookup {
     constructor(store: Store) : this(store, MusicHttp())
@@ -58,7 +65,8 @@ class MusicApi internal constructor(private val store: Store, private val http: 
                     return@withContext JSONObject(it)
                 }
             val remaining = (cooldowns[host] ?: 0) - System.currentTimeMillis()
-            if (remaining > 0) throw ApiFailure("服务要求限流等待，请在 ${(remaining/1000)+1} 秒后重试")
+            if (remaining > 0)
+                throw ApiFailure("服务要求限流等待，请在 ${(remaining/1000)+1} 秒后重试", httpStatus = 429)
             try {
                 currentCoroutineContext().ensureActive()
                 val response = http.send(address, body?.toString(), bearer, readTimeoutMs)
@@ -66,9 +74,10 @@ class MusicApi internal constructor(private val store: Store, private val http: 
                 if (response.status == 429) {
                     val wait = retryAfter(response.retryAfter).takeIf { it > 0 } ?: 60_000L
                     cooldowns[host] = System.currentTimeMillis() + wait
-                    throw ApiFailure("请求过于频繁，请在 ${(wait + 999) / 1000} 秒后重试")
+                    throw ApiFailure("请求过于频繁，请在 ${(wait + 999) / 1000} 秒后重试", httpStatus = response.status)
                 }
-                if (response.status !in 200..299) throw ApiFailure("服务暂不可用（HTTP ${response.status}）")
+                if (response.status !in 200..299)
+                    throw ApiFailure("服务暂不可用（HTTP ${response.status}）", httpStatus = response.status)
                 val raw = String(response.bytes, Charsets.UTF_8).trim()
                 val json =
                     if (raw.startsWith("[")) JSONObject().put("items", jsonArray(raw))
@@ -81,7 +90,7 @@ class MusicApi internal constructor(private val store: Store, private val http: 
             } catch (e: ApiFailure) {
                 throw e
             } catch (e: Exception) {
-                throw ApiFailure("$host 连接或响应失败（${e.javaClass.simpleName}），请稍后重试")
+                throw ApiFailure("$host 连接或响应失败（${e.javaClass.simpleName}），请稍后重试", cause = e)
             }
         }
 

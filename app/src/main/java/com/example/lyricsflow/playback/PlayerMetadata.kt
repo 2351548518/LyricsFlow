@@ -1,6 +1,7 @@
 package com.example.lyricsflow.playback
 
 import android.media.MediaMetadata
+import com.example.lyricsflow.core.SongMotionNotes
 import com.example.lyricsflow.core.Track
 
 /** Preserve the highest-quality cover across transient metadata gaps for the same recording. */
@@ -64,11 +65,16 @@ object PlayerMetadata {
                     .ifBlank { text(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) }
                     .ifBlank { text(MediaMetadata.METADATA_KEY_ARTIST) }
             else text(MediaMetadata.METADATA_KEY_ARTIST)
+        val album = text(MediaMetadata.METADATA_KEY_ALBUM)
+        val description = text(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)
         return Track(
             title,
             artist,
-            text(MediaMetadata.METADATA_KEY_ALBUM),
+            album,
             metadata.getLong(MediaMetadata.METADATA_KEY_DURATION),
+            genre = text(MediaMetadata.METADATA_KEY_GENRE).take(SongMotionNotes.GENRE_LIMIT),
+            description = description.takeUnless { it == title || it == artist || it == album }
+                .orEmpty().take(SongMotionNotes.BACKGROUND_LIMIT),
         )
     }
 }

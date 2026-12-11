@@ -14,7 +14,12 @@ object StyleSchema {
     }
 
     fun validate(value: JSONObject) {
-        root?.let { schema -> check(value, schema, schema, "$", 0) }
+        root?.let { schema -> validate(value, schema) }
+    }
+
+    internal fun validate(value: JSONObject, schema: JSONObject, definition: String? = null) {
+        val rule = if (definition == null) schema else schema.getJSONObject("\$defs").getJSONObject(definition)
+        check(value, rule, schema, "$", 0)
     }
 
     private fun check(value: Any?, s: JSONObject, root: JSONObject, path: String, depth: Int) {

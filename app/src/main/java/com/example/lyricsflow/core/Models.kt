@@ -52,6 +52,8 @@ data class Track(
     val provider: Provider = Provider.LOCAL,
     val sourceId: String = "",
     val mid: String = "",
+    val genre: String = "",
+    val description: String = "",
 ) {
     val key: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
         digest("${title.trim().lowercase()}|${artist.trim().lowercase()}|$album")

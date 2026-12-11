@@ -6,11 +6,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +45,12 @@ fun SongArt(
 }
 
 @Composable
-fun LyricBackground(s: ScreenState, bleed: Dp = 0.dp, content: @Composable () -> Unit) {
+fun LyricBackground(
+    s: ScreenState,
+    bleed: Dp = 0.dp,
+    motionLegibility: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val custom by
         produceState<Bitmap?>(null, s.prefs.background, s.imageRevision) {
@@ -75,13 +83,16 @@ fun LyricBackground(s: ScreenState, bleed: Dp = 0.dp, content: @Composable () ->
         }
     val meshPalette = remember(average, dark) { flowPalette(4, average, dark) }
     val ink =
-        if (type == "mesh") LyricInk(meshPalette.ink, Color.Transparent)
+        if (type == "mesh") LyricInk(meshPalette.ink, Color.Transparent, background = meshPalette.background)
         else
             average?.let { coverInk(it) }
                 ?: LyricInk(
-                    androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                    MaterialTheme.colorScheme.onSurface,
                     Color.Transparent,
+                    background = theme?.backgroundColor?.let { Color(it) } ?: MaterialTheme.colorScheme.background,
                 )
+    val scrim = if (motionLegibility && ink.overImage) ink.scrim.copy(alpha = .28f) else Color.Transparent
+    val readingInk = if (scrim.alpha > 0f) ink.copy(background = scrim.compositeOver(ink.background)) else ink
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize()
@@ -117,8 +128,15 @@ fun LyricBackground(s: ScreenState, bleed: Dp = 0.dp, content: @Composable () ->
                         FeatheredArtwork(it, s.prefs.coverBlur, "custom:${s.imageRevision}")
                     }
             }
+            if (scrim.alpha > 0f) {
+                val fade = remember(scrim) {
+                    val clear = scrim.copy(alpha = 0f)
+                    Brush.verticalGradient(0f to clear, .13f to scrim, .87f to scrim, 1f to clear)
+                }
+                Box(Modifier.matchParentSize().background(fade))
+            }
         }
         // Lyrics are outside both image masks and blur layers; their opacity stays unchanged.
-        CompositionLocalProvider(LocalLyricInk provides ink, content = content)
+        CompositionLocalProvider(LocalLyricInk provides readingInk, content = content)
     }
 }

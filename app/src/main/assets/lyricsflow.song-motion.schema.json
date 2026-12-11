@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LyricsFlow Song Motion v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "design", "lines"],
+  "properties": {
+    "format": { "const": "lyricsflow.song-motion" },
+    "version": { "type": "integer", "const": 2 },
+    "design": { "$ref": "#/$defs/design" },
+    "lines": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/line" } }
+  },
+  "$defs": {
+    "ruleId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$" },
+    "references": {
+      "type": "array", "maxItems": 6, "uniqueItems": true, "items": { "$ref": "#/$defs/ruleId" }
+    },
+    "lineId": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "alignment": { "enum": ["start", "center", "end"] },
+    "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["theme", "moodArc", "imagery", "genreUse", "backgroundUse", "direction"],
+      "properties": {
+        "theme": { "$ref": "#/$defs/description" },
+        "moodArc": { "$ref": "#/$defs/description" },
+        "imagery": {
+          "type": "array", "maxItems": 8,
+          "items": { "type": "string", "minLength": 1, "maxLength": 60 }
+        },
+        "genreUse": { "$ref": "#/$defs/description" },
+        "backgroundUse": { "$ref": "#/$defs/description" },
+        "direction": { "$ref": "#/$defs/description" }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ruleId" },
+        "family": { "enum": ["sans-serif", "serif", "monospace", "cursive", "condensed", "wide"] },
+        "sizeScale": { "type": "number", "minimum": 0.72, "maximum": 1.6 },
+        "weight": { "type": "integer", "minimum": 300, "maximum": 900 },
+        "italic": { "type": "boolean" },
+        "trackingEm": { "type": "number", "minimum": -0.03, "maximum": 0.11 },
+        "gradient": { "type": "boolean" },
+        "outline": { "type": "boolean" },
+        "underline": { "type": "boolean" },
+        "widthScale": { "type": "number", "minimum": 0.82, "maximum": 1.22 },
+        "color": { "type": "string", "pattern": "^(#[0-9a-fA-F]{6}|auto)$" },
+        "gradientEnd": { "type": "string", "pattern": "^(#[0-9a-fA-F]{6}|none)$" },
+        "finish": { "enum": ["plain", "glow", "echo"] },
+        "mark": { "enum": ["none", "marker", "capsule"] }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "durationMs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ruleId" },
+        "type": { "enum": ["fade", "rise", "slide", "bloom", "sway", "reveal", "wipe-up", "settle"] },
+        "durationMs": { "type": "integer", "minimum": 120, "maximum": 1500 },
+        "strength": { "type": "number", "minimum": 0, "maximum": 1 },
+        "easing": { "enum": ["linear", "ease-out", "ease-in-out"] }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "alignment": { "$ref": "#/$defs/alignment" },
+        "styles": { "$ref": "#/$defs/references" },
+        "onEnter": { "$ref": "#/$defs/references" }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromLine", "throughLine", "mood"],
+      "properties": {
+        "fromLine": { "$ref": "#/$defs/lineId" },
+        "throughLine": { "$ref": "#/$defs/lineId" },
+        "mood": { "$ref": "#/$defs/description" },
+        "alignment": { "$ref": "#/$defs/alignment" },
+        "styles": { "$ref": "#/$defs/references" },
+        "onEnter": { "$ref": "#/$defs/references" }
+      }
+    },
+    "design": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["analysis", "styles", "motions", "sections"],
+      "properties": {
+        "analysis": { "$ref": "#/$defs/analysis" },
+        "styles": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/style" } },
+        "motions": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/motion" } },
+        "defaults": { "$ref": "#/$defs/defaults" },
+        "sections": { "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/section" } }
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/lineId" },
+        "alignment": { "$ref": "#/$defs/alignment" },
+        "styles": { "$ref": "#/$defs/references" },
+        "onEnter": { "$ref": "#/$defs/references" },
+        "phrases": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "$ref": "#/$defs/phrase" } }
+      }
+    },
+    "phrase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["end"],
+      "properties": {
+        "end": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "styles": { "$ref": "#/$defs/references" },
+        "onEnter": { "$ref": "#/$defs/references" },
+        "newRow": { "type": "boolean" }
+      }
+    }
+  }
+}

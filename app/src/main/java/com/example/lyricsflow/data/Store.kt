@@ -199,6 +199,10 @@ fun trackJson(t: Track) =
         .put("provider", t.provider.name)
         .put("sourceId", t.sourceId)
         .put("mid", t.mid)
+        .apply {
+            if (t.genre.isNotBlank()) put("genre", t.genre)
+            if (t.description.isNotBlank()) put("description", t.description)
+        }
 
 fun readTrack(o: JSONObject) =
     Track(
@@ -209,6 +213,8 @@ fun readTrack(o: JSONObject) =
         Provider.valueOf(o.optString("provider", "LOCAL")),
         o.optString("sourceId"),
         o.optString("mid"),
+        o.optString("genre").take(SongMotionNotes.GENRE_LIMIT),
+        o.optString("description").take(SongMotionNotes.BACKGROUND_LIMIT),
     )
 
 fun lyricsJson(l: Lyrics): JSONObject =

@@ -255,7 +255,7 @@ fun GitHubSettings(sync: GitHubSync, export: (String, ByteArray) -> Unit) {
             title = { Text("合并云端资料？") },
             text = {
                 Text(
-                    "${s.downloadPreview}\n\n云端资料将覆盖同 ID 项并恢复显示设置。恢复后需重新授权在线翻译。"
+                    "${s.downloadPreview}\n\n云端资料将覆盖同 ID 项并恢复显示设置。恢复后需重新授权 AI 模型。"
                 )
             },
             confirmButton = { TextButton(onClick = sync::restore) { Text("备份本机并合并") } },

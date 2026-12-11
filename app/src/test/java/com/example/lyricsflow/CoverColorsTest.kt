@@ -31,4 +31,17 @@ class CoverColorsTest {
         }
         assertEquals(21.0, CoverColors.contrast(-1, 0xff000000.toInt()), .001)
     }
+
+    @Test
+    fun contrastingGradientStopsStayOnTheSameSideOfAMidtone() {
+        val background = 0xff757575.toInt()
+        val requested = listOf(0xff181018.toInt(), 0xffffead3.toInt())
+        for (lightText in listOf(true, false)) {
+            for (color in requested) {
+                val ink = CoverColors.readableInDirection(color, background, lightText)
+                assertEquals(lightText, CoverColors.luminance(ink) > CoverColors.luminance(background))
+                assertTrue(CoverColors.contrast(ink, background) >= 4.5)
+            }
+        }
+    }
 }

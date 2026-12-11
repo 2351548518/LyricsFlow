@@ -42,4 +42,24 @@ object CoverColors {
         }
         return end
     }
+
+    /** Hold a shared light or dark direction across the colors of one reading surface. */
+    internal fun readableInDirection(preferred: Int, background: Int, lightText: Boolean, minimum: Double = 4.5): Int {
+        val backgroundLuminance = luminance(background)
+        val target = if (lightText) ((backgroundLuminance + .05) * minimum - .05).coerceAtMost(1.0)
+            else ((backgroundLuminance + .05) / minimum - .05).coerceAtLeast(0.0)
+        fun readable(color: Int): Boolean {
+            val value = luminance(color)
+            return if (lightText) value >= target else value <= target
+        }
+        if (readable(preferred)) return preferred
+        val end = if (lightText) -1 else 0xff000000.toInt()
+        var low = 0f
+        var high = 1f
+        repeat(8) {
+            val middle = (low + high) / 2
+            if (readable(mix(preferred, end, middle))) high = middle else low = middle
+        }
+        return mix(preferred, end, high)
+    }
 }

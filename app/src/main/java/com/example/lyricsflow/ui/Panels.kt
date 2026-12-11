@@ -238,7 +238,7 @@ fun MyScreen(
         item { SettingRow("个性化") { navigate("appearance") } }
         item { SettingRow("播放与悬浮窗") { navigate("permissions") } }
         item { SettingRow("歌词与评论来源") { navigate("sources") } }
-        item { SettingRow("在线翻译") { navigate("translation") } }
+        item { SettingRow("AI 模型与功能") { navigate("ai-settings") } }
         item {
             SettingRow(if (s.demo || s.browsing) "返回实时聆听" else "进入交互预览") {
                 if (s.demo || s.browsing) live() else preview()
@@ -766,6 +766,7 @@ fun Appearance(
     export: () -> Unit,
     apply: (StyleSpec) -> Unit,
     background: () -> Unit,
+    motionContext: () -> Unit = {},
 ) {
     val prefs = s.prefs
     SettingsPage("个性化") {
@@ -827,6 +828,15 @@ fun Appearance(
             Column {
                 Toggle("显示中文译文", prefs.translation) { graph.preferences(prefs.copy(translation = it)) }
                 Toggle("显示罗马音", prefs.romanization) { graph.preferences(prefs.copy(romanization = it)) }
+            }
+            HorizontalDivider()
+            Toggle("歌曲专属歌词动效", prefs.songMotion) {
+                graph.preferences(prefs.copy(songMotion = it))
+            }
+            if (prefs.songMotion && s.playback.track != null) {
+                FlowOutlinedButton(onClick = motionContext, modifier = Modifier.fillMaxWidth()) {
+                    Text("曲风与歌曲背景")
+                }
             }
         }
         SettingsSection("色彩与显示") {
@@ -946,15 +956,51 @@ fun PermissionSettings(s: ScreenState, graph: AppGraph, overlay: () -> Unit) {
 }
 
 @Composable
-fun TranslationSettings(s: ScreenState, graph: AppGraph) {
-    var url by remember { mutableStateOf(s.prefs.translationUrl) }
-    var model by remember { mutableStateOf(s.prefs.model) }
+internal fun SongMotionContextSettings(track: Track?, graph: AppGraph, close: () -> Unit) {
+    val trackKey = rememberSaveable { track?.key.orEmpty() }
+    val title = rememberSaveable {
+        track?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }.orEmpty()
+    }
+    val playerGenre = rememberSaveable { track?.genre.orEmpty() }
+    val playerBackground = rememberSaveable { track?.description.orEmpty() }
+    val notes = remember(trackKey) { graph.songMotionNotes(trackKey) }
+    var genre by rememberSaveable { mutableStateOf(notes.genre) }
+    var background by rememberSaveable { mutableStateOf(notes.background) }
+    SettingsPage("曲风与歌曲背景") {
+        if (trackKey.isEmpty()) {
+            SettingsSection { Text("当前没有歌曲") }
+        } else SettingsSection(title) {
+            OutlinedTextField(
+                genre, { genre = it.take(SongMotionNotes.GENRE_LIMIT) }, label = { Text("曲风") },
+                placeholder = { Text(playerGenre.ifBlank { "选填" }) },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                background, { background = it.take(SongMotionNotes.BACKGROUND_LIMIT) },
+                label = { Text("歌曲背景") }, placeholder = { Text(playerBackground.ifBlank { "选填" }) },
+                minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth(),
+            )
+            FlowButton(
+                onClick = {
+                    graph.saveSongMotionNotes(trackKey, SongMotionNotes(genre, background))
+                    close()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("保存歌曲资料") }
+        }
+    }
+}
+
+@Composable
+fun AiModelSettings(s: ScreenState, graph: AppGraph) {
+    var url by remember { mutableStateOf(s.prefs.translationUrl.ifBlank { SongMotionProtocol.DEFAULT_URL }) }
+    var model by remember { mutableStateOf(s.prefs.model.ifBlank { SongMotionProtocol.DEFAULT_MODEL }) }
     var key by remember { mutableStateOf("") }
     var consent by remember { mutableStateOf(s.prefs.consent) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    SettingsPage("在线翻译") {
-        SettingsSection("翻译服务") {
+    SettingsPage("AI 模型与功能") {
+        SettingsSection("模型服务") {
             OutlinedTextField(
                 url,
                 { url = it },
@@ -978,42 +1024,46 @@ fun TranslationSettings(s: ScreenState, graph: AppGraph) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
-            Toggle("同意发送歌词以翻译和注音，服务可能收费", consent) { consent = it }
+            Toggle("允许向模型发送歌词及所需歌曲资料，服务可能收费", consent) { consent = it }
             FlowButton(
                 onClick = {
                     runCatching {
-                        require(url.isBlank() || Uri.parse(url).scheme == "https") { "仅支持 HTTPS" }
+                        val baseUrl = url.trim().trimEnd('/')
+                        val modelName = model.trim()
+                        require(modelApiUri(baseUrl) != null) { "请输入有效的 HTTPS API 地址" }
+                        require(modelName.isNotEmpty()) { "请输入模型名称" }
                         if (key.isNotBlank()) graph.secrets.write(key.trim())
                         graph.preferences(
-                            s.prefs.copy(
-                                translationUrl = url.trim().trimEnd('/'),
-                                model = model.trim(),
+                            graph.state.value.prefs.copy(
+                                translationUrl = baseUrl,
+                                model = modelName,
                                 consent = consent,
-                                autoTranslate = consent,
                             )
                         )
+                        url = baseUrl
+                        model = modelName
                         key = ""
-                        graph.message("翻译配置已保存")
+                        graph.message("模型配置已保存")
                     }.onFailure { graph.message(it.message ?: "配置无效") }
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (consent) "保存并启用自动翻译" else "保存并关闭翻译授权")
-            }
+            ) { Text("保存模型配置") }
             FlowOutlinedButton(
                 onClick = {
-                    graph.secrets.write("")
-                    graph.preferences(s.prefs.copy(consent = false))
-                    graph.message("API Key 已清除")
+                    runCatching {
+                        graph.secrets.write("")
+                        graph.preferences(graph.state.value.prefs.copy(consent = false))
+                        key = ""
+                        consent = false
+                        graph.message("API Key 已清除，模型授权已撤回")
+                    }.onFailure { graph.message("无法清除 API Key") }
                 },
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("清除 API Key 并撤回同意")
-            }
+            ) { Text("清除 API Key 并撤回授权") }
         }
-        SettingsSection("译文补全") {
-            Toggle("自动翻译缺失的译文", s.prefs.autoTranslate) {
-                graph.preferences(s.prefs.copy(autoTranslate = it))
+        SettingsSection("歌词翻译") {
+            Toggle("自动补全缺失译文", s.prefs.autoTranslate) {
+                graph.preferences(graph.state.value.prefs.copy(autoTranslate = it))
             }
             FlowOutlinedButton(
                 onClick = {
@@ -1202,7 +1252,7 @@ fun HelpScreen() {
         }
         SettingsSection("数据与隐私") {
             Text(
-                "播放状态权限用于读取音乐会话的歌曲与进度。授权后，歌词可发送至你配置的服务以生成译文和注音。API Key 和 GitHub Token 加密保存在本机。",
+                "播放状态权限用于读取音乐会话的歌曲与进度。授权后，歌词可发送至你配置的服务以生成译文、注音和歌曲动效。API Key 和 GitHub Token 加密保存在本机。",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

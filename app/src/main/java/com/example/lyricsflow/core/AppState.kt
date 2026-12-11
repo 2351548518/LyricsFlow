@@ -33,6 +33,7 @@ data class Preferences(
     val coverMesh: Boolean = true,
     val translationSize: Float = 18f,
     val romanizationSize: Float = 13f,
+    val songMotion: Boolean = false,
 )
 
 data class ScreenState(
@@ -79,15 +80,27 @@ class LyricsFlowApp : Application() {
     }
 }
 
-class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val monitorPlayback: Boolean = true) {
+class AppGraph internal constructor(
+    val app: Application,
+    lookup: LyricsLookup? = null,
+    private val monitorPlayback: Boolean = true,
+    musicHttp: MusicHttp = MusicHttp(),
+    songMotionPost: (suspend (String, JSONObject, String) -> JSONObject)? = null,
+) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val store = Store(app)
     val secrets = Secrets(app)
-    val api = MusicApi(store)
+    val api = MusicApi(store, musicHttp)
+    internal val songMotion = SongMotionRepository(
+        app, store, secrets, songMotionPost ?: { url, body, key ->
+            api.request(url, body, key, readTimeoutMs = 120_000)
+        },
+    )
     private val songLyrics = SongLyrics(store, lookup ?: api)
     val github by lazy { GitHubSync(this) }
     internal val updates by lazy { AppUpdates(app, scope) }
     private val prefs = app.getSharedPreferences("settings", 0)
+    private val motionNotes by lazy { app.getSharedPreferences("song-motion-notes", 0) }
     private val mutable = MutableStateFlow(ScreenState(prefs = readPrefs()))
     val state = mutable.asStateFlow()
     private var loadJob: Job? = null
@@ -218,7 +231,24 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
             prefs.getFloat("translationSize", (prefs.getFloat("fontSize", 30f) * .6f).coerceAtLeast(16f))
                 .takeIf { it.isFinite() }?.coerceIn(8f, 48f) ?: 18f,
             prefs.getFloat("romanizationSize", 13f).takeIf { it.isFinite() }?.coerceIn(8f, 40f) ?: 13f,
+            prefs.getBoolean("songMotion", false),
         )
+
+    internal fun songMotionNotes(trackKey: String) = SongMotionNotes(
+        motionNotes.getString("genre:$trackKey", "").orEmpty(),
+        motionNotes.getString("background:$trackKey", "").orEmpty(),
+    )
+
+    internal fun saveSongMotionNotes(trackKey: String, notes: SongMotionNotes) {
+        motionNotes.edit().apply {
+            fun save(field: String, value: String) {
+                val key = "$field:$trackKey"
+                if (value.isBlank()) remove(key) else putString(key, value.trim())
+            }
+            save("genre", notes.genre.take(SongMotionNotes.GENRE_LIMIT))
+            save("background", notes.background.take(SongMotionNotes.BACKGROUND_LIMIT))
+        }.apply()
+    }
 
     fun preferences(p: Preferences) {
         val playbackSelectionChanged = state.value.prefs.playbackApp != p.playbackApp
@@ -226,6 +256,7 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
             .edit()
             .putBoolean("translation", p.translation)
             .putBoolean("romanization", p.romanization)
+            .putBoolean("songMotion", p.songMotion)
             .putBoolean("free", p.free)
             .putFloat("fontSize", p.fontSize)
             .putFloat("translationSize", p.translationSize)
@@ -862,13 +893,15 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
     suspend fun translate(s: ScreenState = state.value, romanization: Boolean = false): List<Line> = translationLock.withLock {
         val captured = s.lyrics ?: error("暂无歌词")
         val p = s.prefs
+        val setupNeeded = "请先在「AI 模型与功能」配置并授权模型服务"
+        require(p.consent) { setupNeeded }
         fun currentLyrics(): Lyrics {
             val current = state.value
             if (current.playback.track?.key != s.playback.track?.key ||
                 current.lyrics?.source != captured.source || current.lyrics?.hash != captured.hash ||
                 !current.prefs.consent || current.prefs.translationUrl != p.translationUrl ||
                 current.prefs.model != p.model)
-                throw CancellationException("歌曲、歌词或翻译配置已切换")
+                throw CancellationException("歌曲、歌词或模型配置已切换")
             return current.lyrics!!
         }
         // A previous request may have filled the missing rows while this call waited for the mutex.
@@ -879,11 +912,9 @@ class AppGraph(val app: Application, lookup: LyricsLookup? = null, private val m
             else l.lines[it].translation.isBlank() && needsChineseTranslation(l.lines[it].text)
         }
         if (batch.isNotEmpty()) {
-            require(p.consent && p.translationUrl.startsWith("https://") && p.model.isNotBlank()) {
-                "请先配置翻译服务，并确认发送歌词及可能产生的费用"
-            }
+            require(modelApiUri(p.translationUrl) != null && p.model.isNotBlank()) { setupNeeded }
             val key = withContext(Dispatchers.IO) { secrets.read() }
-            require(key.isNotBlank()) { "请先配置翻译服务，并确认发送歌词及可能产生的费用" }
+            require(key.isNotBlank()) { setupNeeded }
             currentLyrics()
             val day =
                 java.text

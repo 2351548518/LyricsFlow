@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.lyricsflow.BuildConfig
 import com.example.lyricsflow.core.*
@@ -86,6 +87,7 @@ fun FlowApp(graph: AppGraph) {
     val scheme = remember(palette) { flowColorScheme(palette) }
     val accent = scheme.onSurface
     var page by rememberSaveable { mutableStateOf("home") }
+    var aiSettingsReturn by rememberSaveable { mutableStateOf("my") }
     var sheet by rememberSaveable { mutableStateOf("") }
     var showUpdate by rememberSaveable { mutableStateOf(false) }
     var fullscreenLyrics by rememberSaveable { mutableStateOf(false) }
@@ -248,6 +250,11 @@ fun FlowApp(graph: AppGraph) {
     fun back() {
         if (sheet.isNotEmpty()) sheet = ""
         else if (fullscreenLyrics && page == "home") fullscreenLyrics = false
+        else if (page == "ai-settings" || page == "translation") {
+            snack.currentSnackbarData?.dismiss()
+            page = aiSettingsReturn
+        }
+        else if (page == "motion-context") page = "appearance"
         else
             page =
                 if (
@@ -256,7 +263,6 @@ fun FlowApp(graph: AppGraph) {
                             "appearance",
                             "permissions",
                             "sources",
-                            "translation",
                             "data",
                             "github",
                             "library",
@@ -265,6 +271,10 @@ fun FlowApp(graph: AppGraph) {
                 )
                     "my"
                 else "home"
+    }
+    fun navigate(destination: String) {
+        if (destination == "ai-settings") aiSettingsReturn = page
+        page = destination
     }
     BackHandler(enabled = sheet.isNotEmpty() || page != "home" || fullscreenLyrics) { back() }
     CompositionLocalProvider(
@@ -338,6 +348,7 @@ fun FlowApp(graph: AppGraph) {
                                     { sheet = "delay" },
                                     fullscreenLyrics,
                                     { fullscreenLyrics = !fullscreenLyrics },
+                                    { navigate("ai-settings") },
                                 )
                             "comments" ->
                                 CommentsScreen(
@@ -348,7 +359,7 @@ fun FlowApp(graph: AppGraph) {
                             "my" ->
                                 MyScreen(
                                     s,
-                                    { page = it },
+                                    ::navigate,
                                     {
                                         graph.preview()
                                         page = "home"
@@ -387,9 +398,12 @@ fun FlowApp(graph: AppGraph) {
                                         graph.style(new.raw)
                                     },
                                     { import("image") },
+                                    { page = "motion-context" },
                                 )
                             "permissions" -> PermissionSettings(s, graph, { overlay() })
-                            "translation" -> TranslationSettings(s, graph)
+                            // Android can restore the saved route from the previous release.
+                            "ai-settings", "translation" -> AiModelSettings(s, graph)
+                            "motion-context" -> SongMotionContextSettings(s.playback.track, graph, ::back)
                             "sources" -> SourceSettings(s, graph) { sheet = "search" }
                             "data" ->
                                 DataSettings(
@@ -571,7 +585,7 @@ fun FlowApp(graph: AppGraph) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
                                 "合并 ${backup.first.size} 项资料，同 ID 项将被覆盖。" +
-                                    if (s.prefs.consent) "恢复后需重新授权在线翻译。" else "",
+                                    if (s.prefs.consent) "恢复后需重新授权 AI 模型。" else "",
                             )
                             if (restoringBackup) LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
@@ -862,6 +876,7 @@ private fun Home(
     delay: () -> Unit,
     fullscreen: Boolean,
     toggleFullscreen: () -> Unit,
+    modelSettings: () -> Unit,
 ) {
     val t = s.playback.track
     if (t == null) {
@@ -898,6 +913,39 @@ private fun Home(
     }
     val now = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val motionLyrics = s.lyrics.takeIf { s.prefs.songMotion && !s.busy }
+    val motionHash = motionLyrics?.hash
+    val motionSource = motionLyrics?.source
+    val motionUrl = s.prefs.translationUrl
+    val motionModel = s.prefs.model
+    val motionConsent = s.prefs.consent
+    val motionNotes = remember(graph, t.key, s.prefs.songMotion) {
+        if (s.prefs.songMotion) graph.songMotionNotes(t.key) else SongMotionNotes()
+    }
+    val motionContextKey = remember(t, motionNotes) { SongMotionProtocol.song(t, motionNotes).toString() }
+    var motionResult by remember(t.key, motionHash, motionSource, motionUrl, motionModel, motionConsent, motionContextKey) {
+        mutableStateOf<SongMotionResult?>(null)
+    }
+    var motionRetry by remember(t.key, motionHash, motionSource) { mutableIntStateOf(0) }
+    LaunchedEffect(graph, lifecycle, t.key, motionHash, motionSource, motionUrl, motionModel, motionConsent, motionContextKey, motionRetry) {
+        val lyrics = motionLyrics ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (motionResult != null && motionResult != SongMotionResult.Loading) return@repeatOnLifecycle
+            motionResult = SongMotionResult.Loading
+            motionResult = try {
+                graph.songMotion.load(t, lyrics, motionNotes, motionUrl, motionModel, motionConsent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                SongMotionResult.Failed(SongMotionFailure.UNKNOWN)
+            }
+        }
+    }
+    val motionPlan = when (val result = motionResult) {
+        is SongMotionResult.Ready -> result.plan
+        is SongMotionResult.Failed -> result.plan
+        else -> null
+    }
     LaunchedEffect(s.playback.playing, s.prefs.reduced) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             now.longValue = SystemClock.elapsedRealtime()
@@ -971,9 +1019,9 @@ private fun Home(
                             else Modifier
                         )
                 ) {
-                    LyricBackground(s, bleed = if (wide) 0.dp else 24.dp) {
+                    LyricBackground(s, bleed = if (wide) 0.dp else 24.dp, motionLegibility = motionPlan != null) {
                         if (s.lyrics != null && s.lyrics.lines.isNotEmpty())
-                            key(t.key) { LyricStage(s, style, active, lyricPosition) }
+                            key(t.key) { LyricStage(s, style, active, lyricPosition, motionPlan) }
                         else
                             Column(
                                 Modifier.align(Alignment.Center),
@@ -1020,6 +1068,30 @@ private fun Home(
         }
         LyricControlsReveal(!fullscreen, s.prefs.reduced) {
             Column {
+                when (val result = motionResult) {
+                    SongMotionResult.Loading -> Text("正在生成歌曲动效…", fontSize = 12.sp)
+                    SongMotionResult.NeedsConfiguration -> TextButton(onClick = modelSettings) {
+                        Text("配置 AI 模型")
+                    }
+                    SongMotionResult.Untimed -> Text("歌曲动效需要行级歌词时间戳", fontSize = 12.sp)
+                    is SongMotionResult.Failed -> TextButton(
+                        onClick = {
+                            if (result.reason.openSettings) modelSettings()
+                            else {
+                                motionResult = null
+                                motionRetry++
+                            }
+                        },
+                    ) {
+                        val suffix = when {
+                            result.reason.openSettings -> " · 配置 AI 模型"
+                            result.reason == SongMotionFailure.RATE_LIMIT -> " · 稍后重试"
+                            else -> " · 重试"
+                        }
+                        Text(result.reason.label + suffix)
+                    }
+                    else -> Unit
+                }
                 if (s.demo)
                     Text(
                         "预览模式",
@@ -1093,7 +1165,7 @@ private fun Home(
                                 val enabled = !s.prefs.romanization
                                 graph.preferences(s.prefs.copy(romanization = enabled))
                                 if (enabled && !s.prefs.consent && s.lyrics?.lines?.any { it.needsAlignment() } == true)
-                                    graph.message("配置并授权在线翻译后可补全罗马音")
+                                    graph.message("在「AI 模型与功能」授权后可补全罗马音")
                             },
                             modifier = Modifier.size(44.dp).testTag("romanization-toggle").semantics {
                                 contentDescription = if (s.romanizationBusy) "正在生成罗马音，点击关闭" else "显示或隐藏罗马音"
@@ -1220,7 +1292,7 @@ private fun TrackMarquee(text: String, reduced: Boolean, title: Boolean) {
 }
 
 @Composable
-private fun LyricText(
+internal fun LyricText(
     text: AnnotatedString,
     modifier: Modifier = Modifier,
     fontSize: TextUnit = TextUnit.Unspecified,
@@ -1232,6 +1304,8 @@ private fun LyricText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     style: TextStyle = LocalTextStyle.current,
+    fillWidth: Boolean = true,
+    outline: Boolean = false,
 ) {
     val ink = LocalLyricInk.current
     val resolved =
@@ -1245,23 +1319,42 @@ private fun LyricText(
                 textAlign = textAlign,
             )
         )
-    // Reuse the exact shaped paragraph for outline and fill (including wraps/bidi/baselines).
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val width = with(LocalDensity.current) { 1.2.dp.toPx() }
+    val needsOutline = ink.overImage || outline
+    val edgeColor = if (ink.scrim.alpha > 0f || !ink.background.isSpecified) ink.scrim else ink.background
+    val strokeColor = edgeColor.copy(alpha = .94f)
+    val outlineText = remember(text, needsOutline, strokeColor) {
+        if (needsOutline && text.spanStyles.any { it.item.color.isSpecified || it.item.brush != null || it.item.shadow != null }) {
+            // An unspecified color can retain an existing brush. Give each stroke span a solid foreground.
+            AnnotatedString(text.text, text.spanStyles.map { span ->
+                span.copy(item = span.item.copy(color = strokeColor, background = Color.Unspecified,
+                    shadow = null, drawStyle = null, textDecoration = null))
+            }, text.paragraphStyles)
+        } else null
+    }
+    val outlineMeasurer = if (outlineText != null) rememberTextMeasurer(cacheSize = 1) else null
+    val width = with(LocalDensity.current) {
+        (if (outline) 2.4.dp else if (outlineText != null) 1.8.dp else 1.2.dp).toPx()
+    }
+    val textModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
+    val outlineModifier = if (!needsOutline) Modifier else Modifier.drawWithCache {
+        val fill = layout?.takeIf { it.layoutInput.text == text }
+        val stroke = if (fill != null && outlineText != null && outlineMeasurer != null) {
+            val input = fill.layoutInput
+            outlineMeasurer.measure(outlineText, style = input.style, placeholders = input.placeholders,
+                overflow = input.overflow, softWrap = input.softWrap, maxLines = input.maxLines,
+                constraints = input.constraints, layoutDirection = input.layoutDirection, density = input.density,
+                fontFamilyResolver = input.fontFamilyResolver)
+        } else fill
+        onDrawWithContent {
+            if (stroke != null) drawText(stroke, color = strokeColor,
+                shadow = Shadow.None, drawStyle = Stroke(width = width))
+            drawContent()
+        }
+    }
     Text(
         text,
-        modifier.fillMaxWidth().drawWithContent {
-            if (ink.overImage)
-                layout?.let {
-                    drawText(
-                        it,
-                        color = ink.scrim.copy(alpha = .9f),
-                        shadow = Shadow.None,
-                        drawStyle = Stroke(width = width),
-                    )
-                }
-            drawContent()
-        },
+        textModifier.drawLyricMarks(text) { layout }.then(outlineModifier),
         style = resolved,
         maxLines = maxLines,
         overflow = overflow,
@@ -1276,16 +1369,26 @@ private fun AlignedLyric(
     textSize: Float, translationSize: Float, romanSize: Float,
     font: FontFamily, weight: FontWeight, color: Color, romanColor: Color,
     translationColor: Color, showTranslation: Boolean, align: TextAlign,
+    motion: LyricLineMotion?, elapsed: (() -> Long)?,
 ) {
+    val breakCell = remember(parts, motion) {
+        val breakOffset = motion?.phrases?.firstOrNull { it.newRow }?.start
+        if (breakOffset == null) -1
+        else parts.runningFold(0) { offset, part -> offset + part.text.length }.indexOfFirst { it >= breakOffset }
+    }
     Layout(modifier = Modifier.fillMaxWidth().testTag("aligned-lyric"), content = {
         var offset = 0
         parts.forEach { part ->
+            val animated = motion?.phrases?.firstOrNull { offset in it.start until it.end }
             LyricText(AnnotatedString(part.romanization), fontSize = romanSize.sp,
                 lineHeight = (romanSize * 1.3f).sp, fontFamily = font, color = romanColor,
                 textAlign = TextAlign.Center)
-            LyricText(original.subSequence(offset, offset + part.text.length), fontSize = textSize.sp,
-                lineHeight = (textSize * 1.22f).sp, fontFamily = font, fontWeight = weight,
-                color = color, textAlign = TextAlign.Center)
+            LyricText(original.subSequence(offset, offset + part.text.length),
+                modifier = if (animated != null) Modifier.lyricEntrance(animated.onEnter, elapsed) else Modifier,
+                fontSize = textSize.sp,
+                lineHeight = if (animated == null) (textSize * 1.22f).sp else TextUnit.Unspecified,
+                fontFamily = font, fontWeight = weight,
+                color = color, textAlign = TextAlign.Center, outline = animated?.style?.outline == true)
             LyricText(AnnotatedString(if (showTranslation) part.translation else ""),
                 fontSize = translationSize.sp, lineHeight = (translationSize * 1.4f).sp,
                 fontFamily = font, color = translationColor, textAlign = TextAlign.Center)
@@ -1303,7 +1406,7 @@ private fun AlignedLyric(
         var used = 0
         cells.indices.forEach { i ->
             val width = cells[i][0].width
-            if (rows.isEmpty() || used + unitGap + width > maxWidth) {
+            if (rows.isEmpty() || i == breakCell || used + unitGap + width > maxWidth) {
                 rows.add(mutableListOf()); used = 0
             }
             if (rows.last().isNotEmpty()) used += unitGap
@@ -1336,7 +1439,13 @@ private fun AlignedLyric(
 }
 
 @Composable
-private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position: () -> Long) {
+private fun LyricStage(
+    s: ScreenState,
+    style: StyleSpec?,
+    active: Int,
+    position: () -> Long,
+    motionPlan: SongMotionPlan?,
+) {
     val lines = s.lyrics!!.lines
     val list = rememberLazyListState()
     var manualUntil by remember { mutableLongStateOf(0) }
@@ -1344,6 +1453,7 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
     val dragged by list.interactionSource.collectIsDraggedAsState()
     val theme = remember(style?.raw) { style?.raw?.let { ThemeSpec.from(it) } }
     val ink = LocalLyricInk.current
+    val density = LocalDensity.current.density
     val color = if (ink.overImage) ink.color else style?.color?.let { Color(it) } ?: ink.color
     val shadow = Shadow.None
     val align =
@@ -1388,14 +1498,17 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
         vertical: Boolean = false,
     ) {
         val row = lines[index]
+        val lineMotion = motionPlan?.lines?.get(index)?.takeUnless { vertical }
+        val lineAlignment = lineMotion?.alignment?.textAlign() ?: align
         val highlighted =
             s.playback.positionKnown &&
                 active in lines.indices &&
                 row.start != null &&
                 row.start == lines[active].start
+        val targetEmphasis = if (!highlighted) 1f else if (lineMotion == null) 1.18f else 1.10f
         val emphasis =
             animateFloatAsState(
-                targetValue = if (highlighted) 1.18f else 1f,
+                targetValue = targetEmphasis,
                 animationSpec = if (s.prefs.reduced) snap() else tween(220),
                 label = "current-lyric-size",
             )
@@ -1410,24 +1523,48 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
                 "monospace" -> FontFamily.Monospace
                 else -> FontFamily.SansSerif
             }
+        val weight = FontWeight(theme?.original?.weight ?: if (current) 700 else 600)
         // Shape once at the final size. Intermediate frames only transform the hardware layer.
-        val targetEmphasis = if (highlighted) 1.18f else 1f
         val preferredSize = s.prefs.fontSize * targetEmphasis
         val textSize =
             if (partitionHeight != null)
                 minOf(preferredSize, ((partitionHeight - 36f) / 2.5f).coerceAtLeast(10f))
             else preferredSize
         val translationSize = s.prefs.translationSize * (1f + (targetEmphasis - 1f) * .55f)
-        val original = rowText(row, current)
-        val aligned = s.prefs.romanization && !vertical &&
-            row.hasValidAlignment && original.text == row.text
+        val mayAlign = s.prefs.romanization && !vertical && row.hasValidAlignment
+        val maxStyledSize = partitionHeight?.let { ((it - 32f) / 2.2f).coerceAtLeast(textSize) }
+            ?: Float.POSITIVE_INFINITY
+        val original = when {
+            lineMotion == null -> rowText(row, current)
+            mayAlign || partitionHeight != null ->
+                remember(row.text, lineMotion, textSize, color, ink, density, maxStyledSize, mayAlign) {
+                    motionStyledText(row.text, lineMotion, textSize, color, ink, density, maxStyledSize,
+                        visualBreaks = !mayAlign)
+                }
+            else -> remember(row.text) { AnnotatedString(row.text) }
+        }
+        val aligned = mayAlign && original.text == row.text
+        val duration = lineMotion?.entranceDurationMs?.toLong() ?: 0L
+        val elapsed = if (duration > 0 && highlighted && s.playback.playing && !s.prefs.reduced) {
+            val time = remember(row.start, position, duration) {
+                derivedStateOf(structuralEqualityPolicy()) {
+                    (position() - (row.start ?: 0L)).coerceIn(0L, duration)
+                }
+            }
+            remember(time) { { time.value } }
+        } else null
         Column(
             modifier
                 .fillMaxWidth()
+                .then(
+                    if (lineMotion != null)
+                        Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 720.dp)
+                    else Modifier
+                )
                 .graphicsLayer {
                     val motion =
                         if (
-                            current && s.playback.positionKnown && !s.prefs.reduced && theme != null
+                            lineMotion == null && current && s.playback.positionKnown && !s.prefs.reduced && theme != null
                         ) {
                             val p = position()
                             theme.motion(
@@ -1437,13 +1574,14 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
                         } else Motion()
                     alpha =
                         (if (current) 1f
-                        else if (ink.overImage) .82f else theme?.inactive ?: .36f) * motion.opacity
+                        else if (ink.overImage) .82f
+                        else theme?.inactive ?: if (lineMotion != null) .64f else .36f) * motion.opacity
                     scaleX = motion.scale * emphasis.value / targetEmphasis
                     scaleY = motion.scale * emphasis.value / targetEmphasis
                     transformOrigin =
                         TransformOrigin(
-                            if (align == TextAlign.Center) .5f
-                            else if (align == TextAlign.End) 1f else 0f,
+                            if (lineAlignment == TextAlign.Center) .5f
+                            else if (lineAlignment == TextAlign.End) 1f else 0f,
                             0f,
                         )
                     rotationZ = motion.rotation
@@ -1456,11 +1594,10 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
                 )
         ) {
             if (aligned) AlignedLyric(row.alignment, original, textSize, translationSize,
-                s.prefs.romanizationSize, font,
-                FontWeight(theme?.original?.weight ?: if (current) 700 else 600), color,
+                s.prefs.romanizationSize, font, weight, color,
                 if (ink.overImage) color.copy(alpha = .85f) else theme?.romanization?.color?.let { Color(it) } ?: color.copy(alpha = .64f),
                 if (ink.overImage) color.copy(alpha = .9f) else theme?.translation?.color?.let { Color(it) } ?: color.copy(alpha = .68f),
-                s.prefs.translation, align)
+                s.prefs.translation, lineAlignment, lineMotion, elapsed)
             if (!aligned && s.prefs.romanization && row.romanization.isNotBlank())
                 LyricText(
                     AnnotatedString(row.romanization),
@@ -1473,7 +1610,7 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
                             theme?.romanization?.color?.let { Color(it) }
                                 ?: color.copy(alpha = .64f),
                     style = LocalTextStyle.current.copy(shadow = shadow),
-                    textAlign = align,
+                    textAlign = lineAlignment,
                 )
             if (!aligned && vertical && partitionHeight != null) {
                 val charsPerColumn =
@@ -1490,19 +1627,24 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
                         )
                     }
                 }
+            } else if (!aligned && lineMotion != null && partitionHeight == null) {
+                SongMotionLyric(row.text, lineMotion, textSize, color, font, weight, current, elapsed)
             } else if (!aligned)
                 LyricText(
                     original,
                     fontSize = textSize.sp,
-                    lineHeight = (textSize * 1.22f).sp,
+                    lineHeight = if (lineMotion == null) (textSize * 1.22f).sp else TextUnit.Unspecified,
                     fontFamily = font,
-                    fontWeight = FontWeight(theme?.original?.weight ?: if (current) 700 else 600),
+                    fontWeight = weight,
                     color = color,
                     style = LocalTextStyle.current.copy(shadow = shadow),
-                    textAlign = align,
+                    textAlign = lineAlignment,
                     maxLines = if (partitionHeight != null) 2 else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = if (lineMotion != null)
+                        Modifier.lyricEntrance(lineMotion.phrases.first().onEnter, elapsed).testTag("song-motion-free-line")
+                    else Modifier.fillMaxWidth(),
+                    outline = lineMotion?.phrases?.any { it.style.outline == true } == true,
                 )
             if (!aligned && s.prefs.translation && row.translation.isNotBlank())
                 LyricText(
@@ -1520,7 +1662,7 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
                             theme?.translation?.color?.let { Color(it) }
                                 ?: color.copy(alpha = .68f),
                     style = LocalTextStyle.current.copy(shadow = shadow),
-                    textAlign = align,
+                    textAlign = lineAlignment,
                 )
         }
     }
@@ -1563,7 +1705,8 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
             suspend fun follow(index: Int) {
                 if (index !in lines.indices) return
                 if (s.prefs.reduced) {
-                    list.scrollToItem(index)
+                    // The effect can start during BoxWithConstraints subcomposition.
+                    list.requestScrollToItem(index)
                     return
                 }
                 // Wait for the single final-size layout before choosing a fixed scroll target.
@@ -1585,7 +1728,7 @@ private fun LyricStage(s: ScreenState, style: StyleSpec?, active: Int, position:
             LaunchedEffect(dragged) {
                 if (dragged) manualUntil = SystemClock.elapsedRealtime() + 5000
             }
-            LaunchedEffect(active, lines, dragged, manualUntil) {
+            LaunchedEffect(active, lines, motionPlan, dragged, manualUntil) {
                 if (dragged) return@LaunchedEffect
                 if (manualUntil > 0) {
                     delay((manualUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0))

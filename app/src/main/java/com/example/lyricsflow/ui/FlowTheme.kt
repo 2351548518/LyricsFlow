@@ -269,7 +269,12 @@ internal fun FlowBackdrop(
     }
 }
 
-internal data class LyricInk(val color: Color, val scrim: Color, val overImage: Boolean = false)
+internal data class LyricInk(
+    val color: Color,
+    val scrim: Color,
+    val overImage: Boolean = false,
+    val background: Color = Color.Unspecified,
+)
 
 internal val LocalLyricInk = staticCompositionLocalOf {
     LyricInk(Color.Unspecified, Color.Transparent)
@@ -278,7 +283,7 @@ internal val LocalLyricInk = staticCompositionLocalOf {
 internal fun coverInk(average: Int): LyricInk {
     val inverse = CoverColors.inverse(average)
     val color = CoverColors.readable(inverse, average, 7.0)
-    val lightText = CoverColors.luminance(color) > .5
+    val lightText = CoverColors.luminance(color) > CoverColors.luminance(average)
     val scrim = if (lightText) 0xff08171c.toInt() else 0xfff8fbf7.toInt()
-    return LyricInk(Color(color), Color(scrim), true)
+    return LyricInk(Color(color), Color(scrim), overImage = true, background = Color(average))
 }

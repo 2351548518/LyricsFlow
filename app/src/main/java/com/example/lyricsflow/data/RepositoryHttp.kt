@@ -28,26 +28,28 @@ internal class RepositoryHttp : RepositoryTransport {
 
     override suspend fun get(path: String, limit: Int): String {
         require(
-            path == "metadata/raw-lyrics-index.jsonl" ||
+            path == AmllClient.INDEX ||
                 Regex("raw-lyrics/[A-Za-z0-9_-]{1,160}\\.ttml").matches(path)
         )
-        val official = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/"
-        val mirror = "https://amlldb.bikonoo.com/"
+        val official = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/$path"
+        // The mirror's old paths redirect to separate index and lyrics endpoints.
+        val mirrorResource = if (path == AmllClient.INDEX) "index" else "lyrics"
+        val mirror = "https://api.beta.amllhub.bikonoo.com/api/v1/$mirrorResource/$path"
         val mirrorsFirst = System.currentTimeMillis() < mirrorUntil
         var last: Exception? = null
-        for (base in if (mirrorsFirst) listOf(mirror, official) else listOf(official, mirror)) {
+        for (url in if (mirrorsFirst) listOf(mirror, official) else listOf(official, mirror)) {
             try {
-                return load(base, path, limit)
+                return load(url, limit)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (base == official) mirrorUntil = System.currentTimeMillis() + 60 * 60 * 1000
+                if (url == official) mirrorUntil = System.currentTimeMillis() + 60 * 60 * 1000
                 last = e
             }
         }
         throw last ?: ApiFailure("AMLL 仓库和镜像暂不可用")
     }
 
-    private suspend fun load(base: String, path: String, limit: Int): String {
+    private suspend fun load(url: String, limit: Int): String {
         try {
             return withTimeout(5500) {
                 suspendCancellableCoroutine { continuation ->
@@ -55,7 +57,7 @@ internal class RepositoryHttp : RepositoryTransport {
                     val job = workers.submit {
                         var c: HttpURLConnection? = null
                         try {
-                            c = URL(base + path).openConnection() as HttpURLConnection
+                            c = URL(url).openConnection() as HttpURLConnection
                             connection.set(c)
                             if (!continuation.isActive) throw java.io.InterruptedIOException()
                             c.connectTimeout = 2500
@@ -85,9 +87,7 @@ internal class RepositoryHttp : RepositoryTransport {
             currentCoroutineContext().ensureActive()
             throw ApiFailure("AMLL 仓库连接超时，请稍后重试或使用其他来源")
         } catch (e: java.io.IOException) {
-            throw ApiFailure("AMLL 仓库连接失败（${e.javaClass.simpleName}），请检查网络或使用其他来源").apply {
-                initCause(e)
-            }
+            throw ApiFailure("AMLL 仓库连接失败（${e.javaClass.simpleName}），请检查网络或使用其他来源", cause = e)
         }
     }
 }
