@@ -180,9 +180,9 @@ internal class LrcLibClient(
 
     suspend fun search(query: String, current: Track? = null): LrcResult =
         withContext(Dispatchers.IO) {
-            val title = current?.let { SongSearch.withoutAliases(it.title) }
-            val discovery = current?.let { SongSearch.discoveryTitle(it.title) }
-            val artist = current?.artist?.split(Regex("[,，/、;&]"))?.first()?.trim().orEmpty()
+            val title = current?.let { SearchChinese.simplified(SongSearch.withoutAliases(it.title)) }
+            val discovery = current?.let { SearchChinese.simplified(SongSearch.discoveryTitle(it.title)) }
+            val artist = SearchChinese.simplified(primaryArtist(current))
             val path =
                 if (current == null) "/api/search?q=${enc(query)}"
                 // Exact version abbreviations can exclude native uploads named '(Movie Version)'.
@@ -216,9 +216,10 @@ internal class LrcLibClient(
                 !englishVersion(current.title)
         if (match != null && !needsOriginal) return first
         val base = SongSearch.discoveryTitle(current.title)
-        // This version already used the broader request. Do not repeat it or fan out searches.
-        if (base != SongSearch.withoutAliases(current.title)) return first
-        val artist = current.artist.split(Regex("[,，/、;&]")).first().trim()
+        // Spend the existing second request on the original spelling, including for versioned titles.
+        val artist = primaryArtist(current)
+        if (base != SongSearch.withoutAliases(current.title) &&
+            base == SearchChinese.simplified(base) && artist == SearchChinese.simplified(artist)) return first
         val broad =
             try {
                 withTimeoutOrNull(4500) { search("$base $artist".trim()) }
@@ -235,6 +236,9 @@ internal class LrcLibClient(
                 first.stale || broad.stale,
             )
     }
+
+    private fun primaryArtist(track: Track?) =
+        track?.artist?.split(Regex("[,，/、;&]"))?.first()?.trim().orEmpty()
 
     fun orderedSearch(current: Track, rows: List<JSONObject>): List<Track> {
         val preferred = preferOriginal(current, rows).map { it.sourceId }.toSet()

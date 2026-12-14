@@ -6,10 +6,10 @@
 
 为 Spotify 等本机音乐 App 带来同步歌词、中文翻译与音乐评论。
 
-[![Release](https://img.shields.io/github/v/release/2351548518/LyricsFlow?style=flat-square&color=3273f4&cacheSeconds=300&v=1.0.8)](https://github.com/2351548518/LyricsFlow/releases/latest)
+[![Release](https://img.shields.io/github/v/release/2351548518/LyricsFlow?style=flat-square&color=3273f4&cacheSeconds=300&v=1.1.1)](https://github.com/2351548518/LyricsFlow/releases/latest)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3273f4?style=flat-square)
 ![UI](https://img.shields.io/badge/UI-Jetpack_Compose-607d8b?style=flat-square)
-[![Downloads](https://img.shields.io/github/downloads/2351548518/LyricsFlow/total?style=flat-square&color=3273f4&cacheSeconds=300&v=1.0.8)](https://github.com/2351548518/LyricsFlow/releases)
+[![Downloads](https://img.shields.io/github/downloads/2351548518/LyricsFlow/total?style=flat-square&color=3273f4&cacheSeconds=300&v=1.1.1)](https://github.com/2351548518/LyricsFlow/releases)
 
 [下载正式版](https://github.com/2351548518/LyricsFlow/releases/latest) · [快速开始](#快速开始) · [界面预览](#界面预览) · [反馈问题](https://github.com/2351548518/LyricsFlow/issues)
 
@@ -22,6 +22,7 @@ LyricsFlow 读取本机播放器的曲目与进度，把歌词放在你正在听
 | 功能 | 体验 |
 | --- | --- |
 | **四种歌词来源** | QQ 音乐 → 网易云 → AMLL → LRCLIB 自动匹配；可手动搜索、绑定具体记录，记住每首歌的选择 |
+| **繁简中文匹配** | 播放器显示「偏愛 張芸京」时，搜索框自动填入「偏爱 张芸京」。手动输入繁体后，点搜索也会显示实际查询词。播放页保留原歌名 |
 | **双语与逐字歌词** | 罗马音位于原文上方，支持原文／注音／中文词组对应及三种独立字号；首页“译 / 罗”独立开关，当前行突出显示，支持已有真实时间戳的逐字高亮与时间校准 |
 | **全屏歌词** | 轻点歌词展开阅读，只保留歌名、歌手和歌词；原背景与同步状态保持，支持展开/返回动画、再次轻点或系统返回退出 |
 | **AI 模型与功能** | 在「我的」配置一套 OpenAI 兼容服务、API Key 和模型，供歌词翻译、罗马音补全和歌曲专属歌词动效使用。动效按歌曲设计配色、字体比例和句内样式。翻译一次提交整首歌的缺失译文，应用内每日不限量。译文与罗马音支持备份和 GitHub 同步，服务费用由提供者收取 |
@@ -73,7 +74,7 @@ AMLL、LRCLIB 的收录范围和译文情况取决于社区记录；没有真实
 
 **从开发调试版迁移：** 正式版使用独立签名，不能直接覆盖旧调试版。请先在旧版导出本地备份，或完成 GitHub 同步，再卸载旧版、安装正式版并恢复。API Key、GitHub 登录凭证和系统权限需要重新配置。后续正式版保留同一签名，可覆盖升级。
 
-**大备份兼容性**　当前开发版会将超过 3,000 条记录的备份写成格式 1.1。v1.1.0 及更早的应用只读格式 1.0。迁移前请确认接收设备支持[对应的备份格式](docs/GitHub-Sync.md)，并保留原始备份。
+**大备份兼容性**　从 v1.1.1 起，超过 3,000 条记录的备份使用格式 1.1，较小的备份仍用 1.0。v1.1.0 及更早的应用只能读取格式 1.0。请先更新参与同步的设备，并保留原始备份。详见[备份兼容性](docs/GitHub-Sync.md)。
 
 ## 数据与隐私
 
@@ -127,6 +128,7 @@ android build :app:assembleDebug -- :app:assembleDebugAndroidTest :app:testDebug
 | [歌词动效格式](docs/Song-Motion-Format.md) | 整曲分析、样式继承与入场动作的组合规则 |
 | [v1.1.0 发行说明](docs/releases/v1.1.0.md) | 歌曲专属歌词动效、彩色歌词可读性与统一 AI 模型配置 |
 | [品牌资源](docs/branding/README.md) | SVG Logo、PNG 与 Android 图标 |
+| [v1.1.1 发行说明](docs/releases/v1.1.1.md) | 繁体歌名检索、横屏阅读、缓存管理和大备份兼容性 |
 | [v1.0.9 发行说明](docs/releases/v1.0.9.md) | 首页工具栏同排、设置布局统一、歌曲匹配与评论交互修复 |
 | [v1.0.8 发行说明](docs/releases/v1.0.8.md) | 紧凑悬浮歌词、设置界面精简与「我的」页面排序 |
 | [v1.0.7 发行说明](docs/releases/v1.0.7.md) | 词组对应、独立字号、模型容错与备份同步优化 |

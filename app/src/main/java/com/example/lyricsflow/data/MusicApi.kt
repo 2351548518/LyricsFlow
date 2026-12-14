@@ -126,8 +126,14 @@ class MusicApi internal constructor(private val store: Store, private val http: 
         return root.getJSONObject(slot).getJSONObject("data")
     }
 
-    suspend fun search(provider: Provider, query: String): List<Track> =
-        searchPage(provider, query).tracks
+    suspend fun search(provider: Provider, query: String): List<Track> {
+        require(query.isNotBlank()) { "请输入歌名或歌手" }
+        for (variant in SongSearch.queries(query, expand = false)) {
+            val rows = searchPage(provider, variant).tracks
+            if (rows.isNotEmpty()) return rows
+        }
+        return emptyList()
+    }
 
     /** Independent cover fallback. Never changes the user's lyric binding or source preference. */
     internal suspend fun artworkUrls(current: Track, provider: Provider): List<String> {
@@ -168,7 +174,7 @@ class MusicApi internal constructor(private val store: Store, private val http: 
         var failure: Exception? = null
         for (variant in SongSearch.queries(query, current)) {
             try {
-                all += search(provider, variant)
+                all += searchPage(provider, variant).tracks
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 failure = e
@@ -179,6 +185,7 @@ class MusicApi internal constructor(private val store: Store, private val http: 
         return SongSearch.rank(all, query, current)
     }
 
+    /** Fetch this exact variant. The original-script fallback and its cursor must stay distinct. */
     suspend fun searchPage(
         provider: Provider,
         query: String,

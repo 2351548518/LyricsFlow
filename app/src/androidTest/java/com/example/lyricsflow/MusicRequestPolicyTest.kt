@@ -2,12 +2,15 @@ package com.example.lyricsflow
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.lyricsflow.core.Track
+import com.example.lyricsflow.core.Provider
+import com.example.lyricsflow.core.SongSearch
 import com.example.lyricsflow.core.digest
 import com.example.lyricsflow.data.*
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -16,6 +19,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MusicRequestPolicyTest {
+    @Test
+    fun traditionalLookupUsesSimplifiedQueryThenStopsOnExactRecording() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "search-script-${System.nanoTime()}.db"
+        val current = Track("我不難過", "孫燕姿", duration = 320000)
+        val calls = mutableListOf<String>()
+        val store = Store(context, name)
+        try {
+            val api = MusicApi(store, MusicHttp { url ->
+                val query = URLDecoder.decode(url.query.substringAfter('=').substringBefore('&'), "UTF-8")
+                calls.add(query)
+                if (url.host == "c.y.qq.com") {
+                    Response(raw = """{"code":0,"data":{"song":{"list":[{"title":"我不难过","singer":[{"name":"孙燕姿"}],"id":123,"interval":320}]}}}""")
+                } else {
+                    val songs = if (query == "我不難過 孫燕姿")
+                        """[{"name":"我不難過","artists":[{"name":"孫燕姿"}],"id":456,"duration":320000}]"""
+                    else "[]"
+                    Response(raw = """{"code":200,"result":{"songs":$songs}}""")
+                }
+            })
+            val query = "${current.title} ${current.artist}"
+            val qq = api.searchExpanded(Provider.QQ, query, current)
+            assertEquals(listOf("我不难过 孙燕姿"), calls)
+            assertEquals("123", SongSearch.automatic(current, qq)?.sourceId)
+            calls.clear()
+            val netease = api.searchExpanded(Provider.NETEASE, query, current)
+            assertEquals(listOf("我不难过 孙燕姿", query), calls)
+            assertEquals("456", SongSearch.automatic(current, netease)?.sourceId)
+        } finally {
+            store.close()
+            context.deleteDatabase(name)
+        }
+    }
+
     private open class Response(val status: Int = 200, val raw: String = "{}") :
         HttpURLConnection(URL("https://music-test.invalid/")) {
         val disconnected = CountDownLatch(1)

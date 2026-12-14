@@ -10,6 +10,20 @@ import org.junit.Test
 
 class LrcLibClientTest {
     @Test
+    fun structuredSearchSimplifiesButFallbackRetainsTraditionalMetadata() = runBlocking {
+        val current = Track("後來", "劉若英", duration = 131000)
+        val paths = mutableListOf<String>()
+        val client = Cache().client(LrcTransport { path ->
+            paths += java.net.URLDecoder.decode(path, "UTF-8")
+            if (paths.size == 1) response()
+            else response(record(3, "[00:01.00]测试", title = "后来", artist = "刘若英"))
+        })
+        val rows = client.searchOriginal(current).rows
+        assertEquals(listOf("/api/search?track_name=后来&artist_name=刘若英", "/api/search?q=後來 劉若英"), paths)
+        assertEquals("3", SongSearch.automatic(current, client.preferOriginal(current, rows))?.sourceId)
+    }
+
+    @Test
     fun movieVersionDiscoversJapaneseBeforeAcceptingTheExactRomajiTitle() = runBlocking {
         val current = Track("Sparkle - movie ver.", "RADWIMPS", "Exact album", 537000)
         val roman =

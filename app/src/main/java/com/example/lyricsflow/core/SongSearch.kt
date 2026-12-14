@@ -31,10 +31,18 @@ object SongSearch {
             RegexOption.IGNORE_CASE,
         )
 
-    fun normalized(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT).filter {
-            it.isLetterOrDigit()
+    fun normalized(text: String): String {
+        val value = SearchChinese.simplified(Normalizer.normalize(text, Normalizer.Form.NFKC))
+            .lowercase(Locale.ROOT)
+        return buildString(value.length) {
+            var i = 0
+            while (i < value.length) {
+                val code = value.codePointAt(i)
+                if (Character.isLetterOrDigit(code)) appendCodePoint(code)
+                i += Character.charCount(code)
+            }
         }
+    }
 
     /** Normalize equivalent version spellings without discarding recording qualifiers. */
     fun recordingTitle(text: String): String =
@@ -52,7 +60,7 @@ object SongSearch {
             .replace(text) { match ->
                 val inner = match.value.drop(1).dropLast(1)
                 if (
-                    versions.containsMatchIn(inner) ||
+                    versions.containsMatchIn(SearchChinese.simplified(inner)) ||
                         inner.none {
                             it in '\u3400'..'\u9fff' ||
                                 it in '\u3040'..'\u30ff' ||
@@ -65,18 +73,27 @@ object SongSearch {
             .replace(Regex("\\s+"), " ")
             .trim()
 
+    private fun cleanQuery(query: String) =
+        Normalizer.normalize(query.trim(), Normalizer.Form.NFKC).replace(Regex("\\s+"), " ").trim()
+
+    fun primaryQuery(query: String) = SearchChinese.simplified(cleanQuery(query))
+
     fun queries(query: String, current: Track? = null, expand: Boolean = true): List<String> {
-        val q = Normalizer.normalize(query.trim(), Normalizer.Form.NFKC).replace(Regex("\\s+"), " ")
-        if (!expand) return listOf(q).filter { it.isNotBlank() }
-        val result = mutableListOf(q, withoutAliases(q))
+        val q = cleanQuery(query)
+        if (q.isBlank()) return emptyList()
+        val primary = SearchChinese.simplified(q)
+        val result = linkedSetOf(primary, q)
+        if (!expand) return result.toList()
+        result += withoutAliases(primary)
         if (current != null && normalized(q) == normalized("${current.title} ${current.artist}")) {
-            val title = withoutAliases(current.title)
-            result += "$title ${withoutAliases(current.artist)}".trim()
-            val primary = current.artist.split(Regex("\\s*[,，/、;&]\\s*")).first().trim()
-            if (primary != current.artist.trim()) result += "$title $primary"
+            val title = withoutAliases(SearchChinese.simplified(current.title))
+            val artist = SearchChinese.simplified(current.artist)
+            result += "$title ${withoutAliases(artist)}".trim()
+            val lead = artist.split(Regex("\\s*[,，/、;&]\\s*")).first().trim()
+            if (lead != artist.trim()) result += "$title $lead"
             result += title
         }
-        return result.filter { it.isNotBlank() }.distinct().take(3)
+        return result.filter { it.isNotBlank() }.take(3)
     }
 
     fun identity(t: Track): String =
@@ -139,7 +156,7 @@ object SongSearch {
                     parens
                         .findAll(credit)
                         .map { it.groupValues[1].ifBlank { it.groupValues[2] } }
-                        .filter { !versions.containsMatchIn(it) }
+                        .filter { !versions.containsMatchIn(SearchChinese.simplified(it)) }
                         .toList()
                 (listOf(credit, parens.replace(credit, " ")) + aliases)
                     .map(::normalized)
@@ -163,7 +180,8 @@ object SongSearch {
         val all = candidates.distinctBy(::identity)
         fun rejected(reason: String) = MatchDecision(null, reason, all.size)
         if (all.isEmpty()) return rejected("没有返回歌曲候选")
-        val titles = all.filter { title(current).isNotBlank() && title(current) == title(it) }
+        val wanted = title(current)
+        val titles = all.filter { wanted.isNotBlank() && wanted == title(it) }
         if (titles.isEmpty()) return rejected("歌名或录音版本不一致")
         val artists = titles.filter { creditsAgree(current.artist, it.artist) }
         if (artists.isEmpty()) return rejected("歌手名称或别名无法确认")

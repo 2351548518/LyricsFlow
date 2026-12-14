@@ -6,6 +6,49 @@ import org.junit.Test
 
 class SongSearchTest {
     @Test
+    fun simplifiedSearchKeepsOriginalFallbackAndPlaybackIdentity() {
+        val track = Track("我不難過", "孫燕姿", "未完成", 320000)
+        val key = track.key
+        val input = "${track.title} ${track.artist}"
+        val queries = SongSearch.queries(input, track)
+        assertEquals(queries.first(), SongSearch.primaryQuery(input))
+        assertEquals("偏爱 张芸京", SongSearch.primaryQuery(" 偏愛　張芸京 "))
+        assertEquals(listOf("我不难过 孙燕姿", input, "我不难过"), queries)
+        assertEquals(listOf("聆听", "聆聽"), SongSearch.queries("聆聽", expand = false))
+        assertEquals(listOf("我不难过"), SongSearch.queries("我不难过"))
+        assertEquals("我不難過", track.title)
+        assertEquals(key, track.key)
+        assertEquals(emptyList<String>(), SongSearch.queries("   "))
+    }
+
+    @Test
+    fun scriptEquivalenceAppliesToRankingCreditsAndAlbumButKeepsRecordingChecks() {
+        val current = song("後來", "劉若英", album = "我等你來")
+        val target = song("后来", "刘若英", album = "我等你来")
+        val other = target.copy(sourceId = "alternate", album = "另一张")
+        assertEquals(target, SongSearch.automatic(current, listOf(other, target)))
+        assertEquals(current, SongSearch.automatic(target, listOf(current)))
+        assertEquals(target, SongSearch.rank(listOf(song("后天"), target), "後來").first())
+        assertEquals(1.0, SongSearch.similarity("愛與誠", "爱与诚"), 0.0)
+        for (version in listOf("現場", "粵語", "演唱會", "純音樂", "伴奏", "Live")) {
+            assertNull(version, SongSearch.automatic(current, listOf(target.copy(title = "後來（$version）"))))
+        }
+        assertNull(SongSearch.automatic(current, listOf(target.copy(artist = "刘若英 / 别人"))))
+        assertNull(SongSearch.automatic(current, listOf(target.copy(duration = current.duration + 5001))))
+    }
+
+    @Test
+    fun phrasesAndNonChineseQueriesKeepTheirSpelling() {
+        assertEquals("乾坤与干杯", SongSearch.queries("乾坤與乾杯").first())
+        assertEquals("愛を知る", SongSearch.queries("愛を知る").single())
+        assertEquals("愛してる", SongSearch.queries("愛してる").single())
+        assertEquals("사랑", SongSearch.queries("사랑").single())
+        assertEquals("Love Story", SongSearch.queries("Love Story").single())
+        assertEquals("雨天", SongSearch.queries("雨天").single())
+        assertEquals("听见 Love 2026", SongSearch.queries("聽見 Love 2026").first())
+    }
+
+    @Test
     fun versionAbbreviationsMatchWithoutAcceptingDifferentRecordings() {
         val current = Track("Sparkle - movie ver.", "RADWIMPS", duration = 537000)
         val native = current.copy(title = "Sparkle (Movie Version)", duration = 534000)

@@ -274,9 +274,11 @@ fun SearchSheet(
                     .takeIf { it in providers } ?: providers.first()
             )
         }
-        var query by rememberSaveable {
+        // Preserve the supplied spelling for fallback without using it as the visible search term.
+        var originalQuery by rememberSaveable {
             mutableStateOf(current?.let { "${it.title} ${it.artist}" }.orEmpty())
         }
+        var query by rememberSaveable { mutableStateOf(SongSearch.primaryQuery(originalQuery)) }
         var id by rememberSaveable { mutableStateOf("") }
         var manual by rememberSaveable { mutableStateOf(false) }
         var operation by remember { mutableStateOf<SearchOperation?>(null) }
@@ -334,14 +336,16 @@ fun SearchSheet(
             if (!append) invalidate()
             val token = requestVersion
             val provider = source
-            val text = query.trim()
-            val pending =
-                if (append) cursors
-                else SongSearch.queries(text, current, expanded).associateWith { 0 to "" }
+            val text = originalQuery.trim()
+            val expand = expanded
             val oldRows = if (append) rows else emptyList()
             operation = if (append) SearchOperation.LOAD_MORE else SearchOperation.SEARCH
             searchJob = scope.launch {
                 error = ""
+                val pending = if (append) cursors else withContext(Dispatchers.Default) {
+                    SongSearch.queries(text, current, expand).associateWith { 0 to "" }
+                }
+                if (!append) query = pending.keys.firstOrNull().orEmpty()
                 val collected = oldRows.toMutableList()
                 val next = pending.toMutableMap()
                 val nextSignatures = signatures.toMutableMap()
@@ -349,6 +353,16 @@ fun SearchSheet(
                 val failures = mutableListOf<String>()
                 try {
                     for ((variant, cursor) in pending) {
+                        // Only try the fallback spelling if the primary query needs it. Keep
+                        // pagination keyed to the spelling that actually returned a page.
+                        if (!append && variant != pending.keys.first() &&
+                            SearchChinese.simplified(variant) == pending.keys.first() &&
+                            (provider == Provider.AMLL ||
+                                collected.any { SongSearch.normalized(it.title) == SongSearch.normalized(text) } ||
+                                (current != null && SongSearch.automatic(current, collected) != null))) {
+                            next.remove(variant)
+                            continue
+                        }
                         try {
                             val result =
                                 loadPage(provider, variant, cursor.first, cursor.second, current)
@@ -362,7 +376,11 @@ fun SearchSheet(
                             else next.remove(variant)
                             nextSignatures[variant] = signature
                             if (result.note.isNotBlank()) notices += result.note
-                            if (variant == pending.keys.first() && !append) total = result.total
+                            // Keep the first productive query visible while loading extra aliases or pages.
+                            if (!append && rows.isEmpty() && result.tracks.isNotEmpty()) {
+                                query = variant
+                                total = result.total
+                            }
                             // Publish each successful query while aliases are still being fetched.
                             if (!repeated && result.tracks.isNotEmpty()) {
                                 val ranked = withContext(Dispatchers.Default) {
@@ -425,6 +443,7 @@ fun SearchSheet(
                             query,
                             {
                                 query = it
+                                originalQuery = it
                                 invalidate()
                             },
                             label = { Text("歌曲 / 歌手") },

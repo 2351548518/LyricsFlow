@@ -50,6 +50,57 @@ class SearchLayoutTest {
     }
 
     @Test
+    fun visibleQueryMatchesSearchAndPaginationWithoutAliasExpansion() {
+        val fixture = ChoiceFixture()
+        val requests = mutableListOf<Pair<String, Int>>()
+        try {
+            val current = Track("後來", "劉若英")
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.setContent {
+                    MaterialTheme {
+                        SearchSheet(fixture.graph, current, {}, initialSource = Provider.NETEASE,
+                            loadPage = { provider, query, page, _, _ ->
+                                requests += query to page
+                                when (query) {
+                                    "原词" -> SearchPage(emptyList())
+                                    "原詞", "偏爱 张芸京" -> SearchPage(listOf(Track(query, sourceId = query)))
+                                    else -> {
+                                        val row = Track(if (page == 0) "后来" else "后来 (Live)", "刘若英",
+                                            provider = provider, sourceId = "match-$page")
+                                        SearchPage(listOf(row), more = page == 0)
+                                    }
+                                }
+                            }) {}
+                    }
+                }
+            }
+            val input = compose.onNode(hasSetTextAction())
+            input.assertTextContains("后来 刘若英")
+            compose.onNodeWithText("扩展歌名与别名").performScrollTo().performClick().assertIsOff()
+            compose.onNodeWithText("搜索歌曲").performScrollTo().performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("加载更多候选").fetchSemanticsNodes().isNotEmpty() }
+            input.assertTextContains("后来 刘若英")
+            compose.onNodeWithText("加载更多候选").performScrollTo().performClick()
+            compose.onNodeWithText("后来 (Live)").performScrollTo().assertIsDisplayed()
+            compose.runOnIdle { assertEquals(listOf("后来 刘若英" to 0, "后来 刘若英" to 1), requests) }
+            for ((typed, visible) in listOf("偏愛 張芸京" to "偏爱 张芸京", "原詞" to "原詞")) {
+                compose.onNodeWithTag("search-results").performScrollToIndex(0)
+                input.performTextReplacement(typed)
+                input.assertTextContains(typed)
+                compose.onNodeWithText("搜索歌曲").performScrollTo().performClick()
+                compose.waitUntil(5000) {
+                    compose.onAllNodesWithText("已显示 1 首").fetchSemanticsNodes().isNotEmpty()
+                }
+                input.assertTextContains(visible)
+                compose.runOnIdle { assertEquals(visible, requests.last().first) }
+            }
+            compose.runOnIdle { assertEquals(listOf("原词" to 0, "原詞" to 0), requests.takeLast(2)) }
+        } finally {
+            fixture.clean()
+        }
+    }
+
+    @Test
     fun initialSearchFailureHasNoPaginationAndTheSearchButtonCanRetry() {
         val f = ChoiceFixture()
         val failing = AtomicBoolean(true)
@@ -223,6 +274,10 @@ class SearchLayoutTest {
                 }
             }
             compose.onNodeWithText("搜索歌曲").performClick()
+            // Preparing search variants and ranking run outside Compose's idling resources.
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("已显示 80 首").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("已显示 80 首").assertExists()
             val list = compose.onNodeWithTag("search-results")
             list.performScrollToIndex(2)

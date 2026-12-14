@@ -1,0 +1,3 @@
+# Preserve the original OpenCC text files and their verified upstream hashes on Windows.
+app/src/main/resources/opencc/* text eol=lf
+app/src/main/resources/opencc/LICENSE whitespace=-blank-at-eof

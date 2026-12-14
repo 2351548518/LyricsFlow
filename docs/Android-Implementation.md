@@ -1,6 +1,6 @@
 # Android 实现与运行说明
 
-2026-12-13 更新。本文对应当前开发代码，已发布版本见 [v1.1.0 发行说明](./releases/v1.1.0.md)。工程包名为 `com.example.lyricsflow`，最低 API 24，编译和目标 API 37。签名、打包及发布流程见 [发行维护说明](./Release.md)。
+2026-12-14 更新。当前版本见 [v1.1.1 发行说明](./releases/v1.1.1.md)。工程包名为 `com.example.lyricsflow`，最低 API 24，编译和目标 API 37。签名、打包及发布流程见 [发行维护说明](./Release.md)。
 
 ## 运行
 
@@ -15,7 +15,7 @@ android run --device=emulator-5554 --apks=app/build/outputs/apk/debug/app-debug.
 android run --device=emulator-5556 --apks=app/build/outputs/apk/debug/app-debug.apk
 ```
 
-APK：[app-debug.apk](../app/build/outputs/apk/debug/app-debug.apk)。安装使用调试签名，应用内没有音乐下载或音频播放器。
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，使用调试签名。应用内没有音乐下载或音频播放器。
 
 首次启动有两条路径：授权通知使用权后，在支持的音乐 App 中播放；或主动进入原创内容预览。也可直接搜索歌曲、填写网易云数字 ID／QQ songmid，浏览真实歌词与评论。手动浏览与预览都有明确标记。
 
@@ -68,6 +68,16 @@ APK：[app-debug.apk](../app/build/outputs/apk/debug/app-debug.apk)。安装使�
 
 下列命令用于回归测试。真机联调、第三方服务和长时间运行的结果需分别记录。
 
+## 繁简中文检索
+
+播放器给出「偏愛 張芸京」时，搜索框预填「偏爱 张芸京」。手动输入期间保留用户的写法，点击搜索后显示实际查询词。如果首选词未命中，输入框会显示第一个返回候选的查询词，翻页时保持不变。原词单独保留以便回退。播放页的歌名、`Track.key`、手动绑定、时间校准、歌词正文及导出内容不受影响。已固定的记录仍优先使用，需改选时可重新自动匹配。
+
+- QQ 音乐、网易云先查简体，未匹配时可查原写法。简体和原写法共用最多三个关键词变体的预算，翻页使用各自的查询词和游标。关闭别名扩展依然支持繁简检索。
+- AMLL 在本地统一索引和查询的字形。LRCLIB 先用简体歌名和主歌手查询，必要时用原写法做第二次宽松检索。
+- 比对歌名、歌手和专辑时统一字形，仍核对合作歌手、录音版本及已知时长。含日文假名或韩文音节的文本保留原写法。纯汉字标题可能存在语言或读音歧义，可手动选定版本。
+
+转换在设备本地完成，使用 [OpenCC 1.1.9 字典](https://github.com/BYVoid/OpenCC/tree/556ed22496d650bd0b13b6c163be9814637970ae/data/dictionary)的 `TSPhrases.txt` 和 `TSCharacters.txt`，先匹配最长词组，再按单字取首选写法。字典、[来源说明](../app/src/main/resources/opencc/NOTICE.txt)和[许可证](../app/src/main/resources/opencc/LICENSE)随 APK 分发。无需新增网络服务、AI 授权或系统权限。
+
 ## 重复验证
 
 ```powershell
@@ -77,7 +87,7 @@ APK：[app-debug.apk](../app/build/outputs/apk/debug/app-debug.apk)。安装使�
 .\scripts\Run-AndroidQa.ps1 -Device emulator-5556 -IncludeNetwork
 ```
 
-脚本会为所选 QA 设备授予本应用通知使用权，以运行受控媒体会话测试。测试类通过构造参数允许测试会话，生产允许列表不包含测试包。默认离线模式应通过 158 项，仅跳过需要联网下载发布包的用例。加上 `-IncludeNetwork` 后应通过全部 176 项。脚本核对每项状态，日志保存在 Git 忽略的 `dist/android-qa/` 目录。公开接口受网络、地区和平台变更影响，失败时应检查日志。
+脚本会为所选 QA 设备授予本应用通知使用权，以运行受控媒体会话测试。测试类通过构造参数允许测试会话，生产允许列表不包含测试包。默认离线模式应通过 162 项，仅跳过需要联网下载发布包的用例。加上 `-IncludeNetwork` 后应通过全部 180 项。脚本核对每项状态，日志保存在 Git 忽略的 `dist/android-qa/` 目录。公开接口受网络、地区和平台变更影响，失败时应检查日志。
 
 自动匹配与 LRCLIB 入口的后续修复、样本及限制见 [匹配专项](./android-qa/Automatic-Matching.md)。
 

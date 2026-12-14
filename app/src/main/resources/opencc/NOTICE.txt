@@ -1,0 +1,6 @@
+Open Chinese Convert (OpenCC) 1.1.9, by BYVoid and OpenCC contributors.
+https://github.com/BYVoid/OpenCC/tree/556ed22496d650bd0b13b6c163be9814637970ae
+
+TSCharacters.txt and TSPhrases.txt are unmodified upstream data/dictionary files.
+The accompanying LICENSE contains the Apache License, Version 2.0.
+LyricsFlow uses the preferred entry for each match in search metadata only.

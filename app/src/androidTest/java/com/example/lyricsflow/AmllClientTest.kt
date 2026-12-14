@@ -44,6 +44,16 @@ class AmllClientTest {
     }
 
     @Test
+    fun traditionalAndSimplifiedTitlesFindTheSameIndexEntry() = runBlocking {
+        val api = client(entry("聽見").toString())
+        val current = Track("听见", "歌手")
+        val result = api.search("听见 歌手", current)
+        assertEquals(file, SongSearch.automatic(current, result.tracks)?.sourceId)
+        assertEquals("聽見", result.tracks.single().title)
+        assertEquals(file, client(entry("听见").toString()).search("聽見").tracks.single().sourceId)
+    }
+
+    @Test
     fun metadataAliasesMatchCompleteCreditsAndSearchIsFuzzy() = runBlocking {
         val old = "1700000000000-1-abcd.ttml"
         val api = client(entry(id = old).toString() + "\n" + entry())
