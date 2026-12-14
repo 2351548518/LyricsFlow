@@ -6,9 +6,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import com.example.lyricsflow.core.*
 import com.example.lyricsflow.data.ApiFailure
+import com.example.lyricsflow.data.Secrets
 import com.example.lyricsflow.data.SongMotionFailure
 import com.example.lyricsflow.data.SongMotionProtocol
 import com.example.lyricsflow.data.SongMotionResult
+import com.example.lyricsflow.data.Store
 import com.example.lyricsflow.data.readTrack
 import com.example.lyricsflow.data.trackJson
 import com.example.lyricsflow.playback.PlayerMetadata
@@ -150,8 +152,7 @@ class SongMotionProtocolTest {
     }
 
     @Test fun earlierDesignRemainsReadableWhenTheUpgradedRequestFails() = runBlocking {
-        val graph = AppGraph(app, monitorPlayback = false, songMotionPost = { _, _, _ -> throw ApiFailure("Offline", 403) })
-        val originalKey = graph.secrets.read()
+        val graph = AppGraph(app, monitorPlayback = false, secrets = Secrets(app, "qa-model"), songMotionPost = { _, _, _ -> throw ApiFailure("Offline", 403) })
         val track = Track("Cached motion ${UUID.randomUUID()}")
         val notes = SongMotionNotes()
         val url = "https://model.example/v1"
@@ -159,16 +160,16 @@ class SongMotionProtocolTest {
         val legacy = motionDocument(JSONArray().put(JSONObject().put("id", 1))).put("version", 1)
         val contextHash = digest(SongMotionProtocol.song(track, notes).toString())
         val cacheId = digest("song-motion:1:${track.key}:$contextHash:${lyrics.source}:${lyrics.hash}:$url:$model")
-        graph.store.put("cache", cacheId, legacy.toString())
+        graph.store.put("motion", cacheId, legacy.toString())
         try {
             val offline = graph.songMotion.load(track, lyrics, notes, url, model, consent = false)
             assertTrue(offline is SongMotionResult.Ready)
-            graph.secrets.write("local-motion-test-key")
+            graph.secrets.write("local-motion-test-key", url)
             val rejected = graph.songMotion.load(track, lyrics, notes, url, model, consent = true)
             assertEquals(SongMotionFailure.AUTH, (rejected as SongMotionResult.Failed).reason)
             assertEquals((offline as SongMotionResult.Ready).plan, rejected.plan)
         } finally {
-            graph.secrets.write(originalKey)
+            graph.secrets.write("")
             graph.scope.cancel()
         }
     }
@@ -203,7 +204,7 @@ class SongMotionProtocolTest {
         val longSong = Lyrics(List(101) { id ->
             Line(id * 1000L, (id + 1) * 1000L, if (id == 100) "Last verse changes the story" else "Verse $id")
         }, Provider.LOCAL)
-        val graph = AppGraph(app, monitorPlayback = false, songMotionPost = { url, body, _ ->
+        val graph = AppGraph(app, monitorPlayback = false, secrets = Secrets(app, "qa-model"), songMotionPost = { url, body, _ ->
             assertEquals(SongMotionProtocol.DEFAULT_URL + "/responses", url)
             val request = motionRequestInput(body)
             val rows = request.getJSONArray("lyrics")
@@ -227,10 +228,9 @@ class SongMotionProtocolTest {
             }
             motionStructuredResponse(motionDocument(assignments, withDesign = beginning))
         })
-        val previousKey = graph.secrets.read()
         val track = Track("Long form test ${UUID.randomUUID()}")
         try {
-            graph.secrets.write("song-motion-test-key")
+            graph.secrets.write("song-motion-test-key", SongMotionProtocol.DEFAULT_URL)
             suspend fun load(notes: SongMotionNotes) = graph.songMotion.load(track, longSong, notes,
                 SongMotionProtocol.DEFAULT_URL, SongMotionProtocol.DEFAULT_MODEL, consent = true) as SongMotionResult.Ready
             val first = load(SongMotionNotes())
@@ -240,8 +240,47 @@ class SongMotionProtocolTest {
             assertEquals(first, load(SongMotionNotes(genre = "Dream pop")))
             assertEquals(4, calls)
         } finally {
-            graph.secrets.write(previousKey)
+            graph.secrets.write("")
             graph.scope.cancel()
+        }
+    }
+
+    @Test fun manualRetryContinuesFromTheFirstUnfinishedBatch() = runBlocking {
+        val song = Lyrics(List(101) { Line(it * 1000L, null, "Verse $it") }, Provider.LOCAL)
+        val track = Track("Resume ${UUID.randomUUID()}")
+        val url = "https://qa.invalid/v1"
+        val batches = mutableListOf<Int>()
+        val name = "resume-test-${UUID.randomUUID()}.db"
+        val graph = AppGraph(app, monitorPlayback = false, store = Store(app, name),
+            secrets = Secrets(app, "qa-model"), songMotionPost = { _, body, _ ->
+            val request = motionRequestInput(body)
+            val ids = request.getJSONArray("targetIds")
+            batches.add(ids.getInt(0))
+            if (batches.size == 2 || batches.size == 5) throw ApiFailure("limit", httpStatus = 429)
+            val rows = JSONArray()
+            repeat(ids.length()) { rows.put(JSONObject().put("id", ids.getInt(it))) }
+            motionCompletion(motionDocument(rows, withDesign = !request.has("design")))
+        })
+        try {
+            graph.secrets.write("test-key", url)
+            suspend fun load() = graph.songMotion.load(track, song, SongMotionNotes(), url, "qa", true)
+            assertEquals(SongMotionFailure.RATE_LIMIT, (load() as SongMotionResult.Failed).reason)
+            val ready = load() as SongMotionResult.Ready
+            assertEquals(101, ready.plan.lines.size)
+            graph.store.clearCache()
+            assertEquals(ready, load())
+            assertEquals(listOf(0, 100, 100), batches)
+            graph.songMotion.clearCache()
+            assertEquals(SongMotionFailure.RATE_LIMIT, (load() as SongMotionResult.Failed).reason)
+            graph.songMotion.clearCache()
+            assertTrue(load() is SongMotionResult.Ready)
+            assertEquals("Clearing motion removes both completed and incomplete plans",
+                listOf(0, 100, 100, 0, 100, 0, 100), batches)
+        } finally {
+            graph.secrets.write("")
+            graph.scope.cancel()
+            graph.store.close()
+            app.deleteDatabase(name)
         }
     }
 
@@ -359,14 +398,13 @@ class SongMotionProtocolTest {
     private suspend fun loadTestSong(
         lyrics: Lyrics = this.lyrics, baseUrl: String = "https://model.example/v1", reply: (JSONObject) -> JSONObject,
     ): SongMotionResult {
-        val graph = AppGraph(app, monitorPlayback = false, songMotionPost = { _, body, _ -> reply(body) })
-        val previousKey = graph.secrets.read()
+        val graph = AppGraph(app, monitorPlayback = false, secrets = Secrets(app, "qa-model"), songMotionPost = { _, body, _ -> reply(body) })
         try {
-            graph.secrets.write("song-motion-test-key")
+            graph.secrets.write("song-motion-test-key", baseUrl)
             return graph.songMotion.load(Track("Motion recovery ${UUID.randomUUID()}"), lyrics, SongMotionNotes(),
                 baseUrl, SongMotionProtocol.DEFAULT_MODEL, consent = true)
         } finally {
-            graph.secrets.write(previousKey)
+            graph.secrets.write("")
             graph.scope.cancel()
         }
     }

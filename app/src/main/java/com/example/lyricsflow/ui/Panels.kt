@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.*
 import com.example.lyricsflow.core.*
 import com.example.lyricsflow.data.*
 import com.example.lyricsflow.overlay.LyricsOverlayService
+import com.example.lyricsflow.playback.ArtworkLoader
 import java.util.*
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
@@ -995,8 +996,11 @@ internal fun SongMotionContextSettings(track: Track?, graph: AppGraph, close: ()
 fun AiModelSettings(s: ScreenState, graph: AppGraph) {
     var url by remember { mutableStateOf(s.prefs.translationUrl.ifBlank { SongMotionProtocol.DEFAULT_URL }) }
     var model by remember { mutableStateOf(s.prefs.model.ifBlank { SongMotionProtocol.DEFAULT_MODEL }) }
-    var key by remember { mutableStateOf("") }
-    var consent by remember { mutableStateOf(s.prefs.consent) }
+    val service = remember(url) { modelServiceId(url) }
+    val changed = s.prefs.translationUrl.isNotBlank() && service != modelServiceId(s.prefs.translationUrl)
+    var key by remember(service) { mutableStateOf("") }
+    var consent by remember(service) { mutableStateOf(!changed && s.prefs.consent) }
+    var saving by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     SettingsPage("AI 模型与功能") {
@@ -1005,6 +1009,7 @@ fun AiModelSettings(s: ScreenState, graph: AppGraph) {
                 url,
                 { url = it },
                 label = { Text("OpenAI 兼容 API 地址") },
+                enabled = !saving,
                 placeholder = { Text("https://api.example.com/v1") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -1013,50 +1018,56 @@ fun AiModelSettings(s: ScreenState, graph: AppGraph) {
                 model,
                 { model = it },
                 label = { Text("模型名称") },
+                enabled = !saving,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
             OutlinedTextField(
                 key,
                 { key = it },
-                label = { Text("API Key（留空保留）") },
+                label = { Text(if (changed) "新服务的 API Key" else "API Key（留空保留）") },
+                enabled = !saving,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
-            Toggle("允许向模型发送歌词及所需歌曲资料，服务可能收费", consent) { consent = it }
+            Toggle("允许向模型发送歌词及所需歌曲资料，服务可能收费", consent) { if (!saving) consent = it }
             FlowButton(
+                enabled = !saving,
                 onClick = {
-                    runCatching {
-                        val baseUrl = url.trim().trimEnd('/')
-                        val modelName = model.trim()
-                        require(modelApiUri(baseUrl) != null) { "请输入有效的 HTTPS API 地址" }
-                        require(modelName.isNotEmpty()) { "请输入模型名称" }
-                        if (key.isNotBlank()) graph.secrets.write(key.trim())
-                        graph.preferences(
-                            graph.state.value.prefs.copy(
-                                translationUrl = baseUrl,
-                                model = modelName,
-                                consent = consent,
-                            )
-                        )
-                        url = baseUrl
-                        model = modelName
-                        key = ""
-                        graph.message("模型配置已保存")
-                    }.onFailure { graph.message(it.message ?: "配置无效") }
+                    saving = true
+                    graph.scope.launch {
+                        try {
+                            graph.saveModelSettings(url, model, key, consent)
+                            url = graph.state.value.prefs.translationUrl
+                            model = graph.state.value.prefs.model
+                            key = ""
+                            graph.message("模型配置已保存")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            graph.message(e.message ?: "配置无效")
+                        } finally { saving = false }
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("保存模型配置") }
             FlowOutlinedButton(
+                enabled = !saving,
                 onClick = {
-                    runCatching {
-                        graph.secrets.write("")
-                        graph.preferences(graph.state.value.prefs.copy(consent = false))
-                        key = ""
-                        consent = false
-                        graph.message("API Key 已清除，模型授权已撤回")
-                    }.onFailure { graph.message("无法清除 API Key") }
+                    saving = true
+                    graph.scope.launch {
+                        try {
+                            key = ""
+                            consent = false
+                            graph.revokeModel()
+                            graph.message("API Key 已清除，模型授权已撤回")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            graph.message("无法清除 API Key")
+                        } finally { saving = false }
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("清除 API Key 并撤回授权") }
@@ -1133,8 +1144,6 @@ fun DataSettings(
     backup: () -> Unit,
     export: (Boolean) -> Unit,
 ) {
-    var confirm by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     SettingsPage("数据与文件") {
         SettingsSection("歌词文件") {
             Text(
@@ -1158,57 +1167,139 @@ fun DataSettings(
                 Text("恢复本地备份")
             }
         }
-        SettingRow("清理网络缓存") { confirm = true }
+        CacheSettings(graph)
     }
-    if (confirm)
+}
+
+private enum class CacheGroup(val label: String, val kind: String?) {
+    NETWORK("网络缓存", "cache"),
+    COVERS("封面缓存", null),
+    MOTION("AI 歌词动效", "motion"),
+}
+
+@Composable
+private fun CacheSettings(graph: AppGraph) {
+    var confirm by remember { mutableStateOf<CacheGroup?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    var sizes by remember { mutableStateOf(emptyMap<CacheGroup, Long>()) }
+    LaunchedEffect(graph, clearing) {
+        if (!clearing) sizes = withContext(Dispatchers.IO) {
+            CacheGroup.entries.mapNotNull { group ->
+                runCatching {
+                    group to (group.kind?.let(graph.store::cacheBytes) ?: ArtworkLoader.cacheBytes(graph.app))
+                }.getOrNull()
+            }.toMap()
+        }
+    }
+    SettingsSection("缓存管理") {
+        CacheGroup.entries.forEach { group ->
+            FlowOutlinedButton(
+                enabled = !clearing,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { confirm = group },
+            ) {
+                Text("清理${group.label}")
+                Spacer(Modifier.weight(1f))
+                sizes[group]?.let { Text(android.text.format.Formatter.formatShortFileSize(graph.app, it)) }
+            }
+        }
+    }
+    confirm?.let { group ->
         AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("清理网络缓存？") },
+            onDismissRequest = { confirm = null },
+            title = { Text("清理${group.label}？") },
+            text = if (group == CacheGroup.MOTION) {
+                { Text("下次开启动效时可能需要重新生成，模型服务可能收费。") }
+            } else null,
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch(Dispatchers.IO) { graph.store.clearCache() }
-                        confirm = false
-                        graph.message("网络缓存已清理")
+                        confirm = null
+                        clearing = true
+                        if (group == CacheGroup.MOTION) graph.cancelMotion()
+                        graph.scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    when (group) {
+                                        CacheGroup.COVERS -> ArtworkLoader.clearCache(graph.app)
+                                        CacheGroup.MOTION -> graph.songMotion.clearCache()
+                                        CacheGroup.NETWORK -> graph.store.clearCache()
+                                    }
+                                }
+                                graph.message("${group.label}已清理")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                graph.message("${group.label}清理失败")
+                            } finally { clearing = false }
+                        }
                     }
                 ) {
                     Text("清理")
                 }
             },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
         )
+    }
 }
+
+private data class SavedSummary(val track: Track, val lines: Int, val source: Provider)
 
 @Composable
 fun Library(graph: AppGraph, open: (Track, Lyrics) -> Unit) {
-    var rows by remember { mutableStateOf(emptyList<Pair<Track, Lyrics>>()) }
+    var ids by remember(graph) { mutableStateOf<List<String>?>(null) }
+    var error by remember(graph) { mutableStateOf(false) }
+    val summaries = remember(graph) { mutableStateMapOf<String, SavedSummary>() }
     val scope = rememberCoroutineScope()
     var deleting by remember { mutableStateOf<Track?>(null) }
-    LaunchedEffect(Unit) {
-        rows =
-            withContext(Dispatchers.IO) {
-                graph.store.all("saved").mapNotNull { (_, b) ->
-                    runCatching {
-                        val o = JSONObject(b)
-                        readTrack(o.getJSONObject("track")) to readLyrics(o.getJSONObject("lyrics"))
-                    }
-                        .getOrNull()
-                }
-            }
+    LaunchedEffect(graph) {
+        ids = withContext(Dispatchers.IO) { runCatching { graph.store.savedIds() }.getOrNull() }
+        error = ids == null
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { PageTitle("本地歌词库") }
-        if (rows.isEmpty())
+        if (ids.isNullOrEmpty())
             item {
                 SettingsSection {
-                    Text("暂无已保存歌词", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    when {
+                        error -> Text("歌词库读取失败")
+                        ids == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else -> Text("暂无已保存歌词", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    }
                 }
             }
-        items(rows, key = { it.first.key }) { (t, l) ->
+        items(ids.orEmpty(), key = { it }) { id ->
+            val summary = summaries[id]
+            if (summary == null) {
+                var failed by remember(id) { mutableStateOf(false) }
+                LaunchedEffect(id) {
+                    val row = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val data = JSONObject(requireNotNull(graph.store.get("saved", id)))
+                            val lyrics = data.getJSONObject("lyrics")
+                            SavedSummary(readTrack(data.getJSONObject("track")), lyrics.getJSONArray("lines").length(),
+                                Provider.valueOf(lyrics.optString("source", "LOCAL")))
+                        }.getOrNull()
+                    }
+                    if (row == null) failed = true else summaries[id] = row
+                }
+                Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.CenterStart) {
+                    if (failed) Text("无法读取这首歌词")
+                }
+                return@items
+            }
+            val t = summary.track
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    SettingRow(t.title, "${t.artist} · ${l.lines.size} 行 · ${l.source.label}") {
-                        open(t, l)
+                    SettingRow(t.title, "${t.artist} · ${summary.lines} 行 · ${summary.source.label}") {
+                        scope.launch {
+                            val lyrics = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    readLyrics(JSONObject(requireNotNull(graph.store.get("saved", id))).getJSONObject("lyrics"))
+                                }.getOrNull()
+                            }
+                            if (lyrics != null) open(t, lyrics) else graph.message("无法读取这首歌词")
+                        }
                     }
                 }
                 FlowOutlinedButton(
@@ -1228,7 +1319,8 @@ fun Library(graph: AppGraph, open: (Track, Lyrics) -> Unit) {
                     onClick = {
                         scope.launch {
                             graph.removeSaved(t)
-                            rows = rows.filter { it.first.key != t.key }
+                            ids = ids.orEmpty() - t.key
+                            summaries.remove(t.key)
                             deleting = null
                         }
                     }

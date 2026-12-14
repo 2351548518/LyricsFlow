@@ -18,6 +18,17 @@ import kotlinx.coroutines.withContext
 internal class ArtworkLoader(private val context: Context, private val cacheNamespace: String? = null,
     private val readOverride: ((String) -> ByteArray)? = null) {
     companion object {
+        private fun cachedCovers(context: Context) =
+            java.io.File(context.cacheDir, "covers").listFiles().orEmpty().filter {
+                it.isFile && !it.name.endsWith(".new") && !it.name.endsWith(".bak")
+            }
+
+        fun cacheBytes(context: Context) = cachedCovers(context).sumOf { it.length() }
+
+        fun clearCache(context: Context) {
+            cachedCovers(context).forEach { check(it.delete() || !it.exists()) { "部分封面清理失败" } }
+        }
+
         fun spotifyImageUrl(raw: String): String? {
             val uri = Uri.parse(raw)
             if (uri.scheme != "content" || uri.authority != "com.spotify.mobile.android.mediaapi" ||

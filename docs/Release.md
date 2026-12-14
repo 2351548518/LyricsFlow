@@ -48,18 +48,21 @@ Release 构建启用 R8 优化与压缩，并禁用 Gradle 配置缓存，避免
 
 ## 输出与发布
 
-`dist/v1.0.0/` 默认包含：
+`dist/v<versionName>/` 默认包含：
 
-- `LyricsFlow-v1.0.0.apk`：正式签名的通用 APK。
+- `LyricsFlow-v<versionName>.apk`：正式签名的通用 APK。
 - `SHA256SUMS.txt`：APK SHA-256 校验和。
 - `LyricsFlow-signing-certificate.cer`：仅含公钥的签名证书，用于核验，无需安装到手机。
 - `signature.txt`、`apk-metadata.txt`：本地校验证据。
 
-`dist/`、私钥文件和凭据文件均被 Git 忽略。发布前提交源码、将 `v1.0.0` 标签指向实际构建的提交，再把 APK、校验和和公钥证书作为 GitHub Release 附件。发布说明保存在 [docs/releases/v1.0.0.md](./releases/v1.0.0.md)。
+`dist/`、私钥文件和凭据文件均被 Git 忽略。从实际构建的提交创建并推送新的 `v<versionName>` 标签，保留历史标签。发布说明使用 `docs/releases/v<versionName>.md`，例如 [v1.1.0](./releases/v1.1.0.md)。先检查草稿及附件，再公开发布。
 
 ```powershell
-# 发布内容与附件全部核对后执行
-gh release create v1.0.0 --verify-tag --title 'LyricsFlow v1.0.0' --notes-file docs/releases/v1.0.0.md dist/v1.0.0/LyricsFlow-v1.0.0.apk dist/v1.0.0/SHA256SUMS.txt dist/v1.0.0/LyricsFlow-signing-certificate.cer
+$buildFile = Get-Content -Raw app/build.gradle.kts
+if ($buildFile -notmatch 'versionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') { throw '未找到正式版本号' }
+$releaseTag = "v$($Matches[1])"
+$releaseDir = "dist/$releaseTag"
+gh release create $releaseTag --draft --verify-tag --title "LyricsFlow $releaseTag" --notes-file "docs/releases/$releaseTag.md" "$releaseDir/LyricsFlow-$releaseTag.apk" "$releaseDir/SHA256SUMS.txt" "$releaseDir/LyricsFlow-signing-certificate.cer"
 ```
 
 ## 安装、迁移与升级

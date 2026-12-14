@@ -91,10 +91,15 @@ fun FlowApp(graph: AppGraph) {
     var sheet by rememberSaveable { mutableStateOf("") }
     var showUpdate by rememberSaveable { mutableStateOf(false) }
     var fullscreenLyrics by rememberSaveable { mutableStateOf(false) }
+    val window = LocalWindowInfo.current.containerSize
+    val sideControls = page == "home" && s.playback.track != null && with(LocalDensity.current) {
+        window.width.toDp() >= 560.dp && window.height.toDp() < 540.dp
+    }
     LaunchedEffect(s.playback.track) {
         if (s.playback.track == null) fullscreenLyrics = false
     }
-    var pendingImport by remember { mutableStateOf("lyrics") }
+    var pendingImport by rememberSaveable { mutableStateOf<String?>(null) }
+    var importTrack by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingExport = remember(context) { PendingExport(context) }
     var exporting by remember { mutableStateOf(false) }
     var pendingStyle by remember { mutableStateOf<StyleSpec?>(null) }
@@ -142,7 +147,7 @@ fun FlowApp(graph: AppGraph) {
                 }
             }
         }
-    fun output(name: String, bytes: ByteArray) {
+    fun output(name: String, encode: () -> ByteArray) {
         if (exporting) {
             graph.message("请先完成当前导出")
             return
@@ -150,7 +155,7 @@ fun FlowApp(graph: AppGraph) {
         exporting = true
         scope.launch {
             try {
-                pendingExport.stage(bytes)
+                pendingExport.stage(withContext(Dispatchers.IO) { encode() })
                 export.launch(name)
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { pendingExport.clear() }
@@ -165,14 +170,19 @@ fun FlowApp(graph: AppGraph) {
     }
     val pick =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val kind = pendingImport
+            val target = importTrack
+            pendingImport = null
+            importTrack = null
             if (uri != null)
                 scope.launch {
                     try {
+                        requireNotNull(kind) { "请重新选择要导入的文件" }
                         val bytes =
                             withContext(Dispatchers.IO) {
                                 context.contentResolver.openInputStream(uri)!!.use {
                                     it.readBytesLimited(
-                                        when (pendingImport) {
+                                        when (kind) {
                                             "backup" -> 20_000_000
                                             "image" -> 10_000_000
                                             else -> 2_000_000
@@ -180,29 +190,37 @@ fun FlowApp(graph: AppGraph) {
                                     )
                                 }
                             }
-                        when (pendingImport) {
+                        when (kind) {
                             "image" -> {
                                 withContext(Dispatchers.IO) {
                                     BackgroundFiles.importImage(context, bytes)
                                 }
-                                graph.preferences(s.prefs.copy(background = "custom"))
+                                graph.preferences(graph.state.value.prefs.copy(background = "custom"))
                                 graph.backgroundChanged()
                                 graph.message("背景图片已保存为应用私有副本")
                             }
-                            "style" ->
-                                pendingStyle = StyleCodec.parse(String(bytes, Charsets.UTF_8))
+                            "style" -> pendingStyle = withContext(Dispatchers.Default) {
+                                StyleCodec.parse(String(bytes, Charsets.UTF_8))
+                            }
                             "backup" ->
                                 pendingBackup =
                                     withContext(Dispatchers.IO) { Transfer.validateBackup(bytes) }
-                            else -> {
-                                val (track, l) =
+                            "lyrics" -> {
+                                val (track, l) = withContext(Dispatchers.Default) {
                                     Transfer.importLyrics(
                                         String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"),
                                         s.playback.track?.duration ?: 0,
                                     )
+                                }
+                                require(track != null || target == graph.state.value.playback.track?.key) {
+                                    "当前歌曲已切换，请重新导入歌词"
+                                }
                                 graph.installLyrics(track, l)
                             }
+                            else -> error("请重新选择要导入的文件")
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         report(e)
                     }
@@ -210,6 +228,7 @@ fun FlowApp(graph: AppGraph) {
         }
     fun import(kind: String) {
         pendingImport = kind
+        importTrack = s.playback.track?.key
         pick.launch(arrayOf("*/*"))
     }
     val notifications =
@@ -305,7 +324,7 @@ fun FlowApp(graph: AppGraph) {
                     containerColor = Color.Transparent,
                     snackbarHost = { SnackbarHost(snack) },
                     bottomBar = {
-                        if (page == "home" || page == "my") {
+                        if (!sideControls && (page == "home" || page == "my")) {
                             LyricControlsReveal(!fullscreenLyrics, s.prefs.reduced, Alignment.Bottom) {
                                 Dock(page) {
                                     fullscreenLyrics = false
@@ -349,6 +368,8 @@ fun FlowApp(graph: AppGraph) {
                                     fullscreenLyrics,
                                     { fullscreenLyrics = !fullscreenLyrics },
                                     { navigate("ai-settings") },
+                                    sideControls,
+                                    { page = it },
                                 )
                             "comments" ->
                                 CommentsScreen(
@@ -375,7 +396,7 @@ fun FlowApp(graph: AppGraph) {
                                         graph.updates.check()
                                     },
                                 )
-                            "github" -> GitHubSettings(graph.github, ::output)
+                            "github" -> GitHubSettings(graph.github) { name, bytes -> output(name) { bytes } }
                             "library" ->
                                 Library(graph) { t, l ->
                                     graph.browseLocal(t, l)
@@ -388,11 +409,9 @@ fun FlowApp(graph: AppGraph) {
                                     style,
                                     { import("style") },
                                     {
-                                        output(
-                                            "LyricsFlow-style.json",
-                                            (style?.raw ?: StyleCodec.preset(s.prefs.free))
-                                                .toByteArray(),
-                                        )
+                                        output("LyricsFlow-style.json") {
+                                            (style?.raw ?: StyleCodec.preset(s.prefs.free)).toByteArray()
+                                        }
                                     },
                                     { new ->
                                         graph.style(new.raw)
@@ -410,31 +429,15 @@ fun FlowApp(graph: AppGraph) {
                                     graph,
                                     { import("lyrics") },
                                     { import("backup") },
-                                    {
-                                        scope.launch {
-                                            try {
-                                                val b =
-                                                    withContext(Dispatchers.IO) {
-                                                        Transfer.backup(graph)
-                                                    }
-                                                output("LyricsFlow.lfbackup.zip", b)
-                                            } catch (e: Exception) {
-                                                report(e)
-                                            }
-                                        }
-                                    },
+                                    { output("LyricsFlow.lfbackup.zip") { Transfer.backup(graph) } },
                                     { asLrc ->
                                         val t = s.playback.track
                                         val l = s.lyrics
                                         if (t == null || l == null) graph.message("请先加载歌词")
                                         else
-                                            output(
-                                                if (asLrc) "LyricsFlow.lrc"
-                                                else "LyricsFlow.lflyrics.json",
-                                                (if (asLrc) Transfer.lrc(l)
-                                                    else Transfer.lyricPackage(t, l, s.delay))
-                                                    .toByteArray(),
-                                            )
+                                            output(if (asLrc) "LyricsFlow.lrc" else "LyricsFlow.lflyrics.json") {
+                                                (if (asLrc) Transfer.lrc(l) else Transfer.lyricPackage(t, l)).toByteArray()
+                                            }
                                     },
                                 )
                             else -> HelpScreen()
@@ -540,24 +543,28 @@ fun FlowApp(graph: AppGraph) {
             pendingStyle?.let { p ->
                 AlertDialog(
                     onDismissRequest = { pendingStyle = null },
-                    title = { Text("预览主题 · ${p.name}") },
+                    title = { Text("预览主题 · ${p.name}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     text = {
                         val spec = remember(p) { ThemeSpec.from(p.raw) }
+                        val size = p.size.coerceAtMost(40f)
                         Column(
-                            Modifier.background(spec.backgroundColor?.let { Color(it) } ?: bg)
-                                .padding(16.dp)
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(spec.backgroundColor?.let { Color(it) } ?: bg)
+                                .verticalScroll(rememberScrollState()).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                "${p.mode} · ${p.size.toInt()} sp",
+                                "${if (p.mode == "free") "自由排版" else "经典滚动"} · ${p.size.toInt()} sp",
                                 color = p.color?.let { Color(it) } ?: accent,
                             )
                             Text(
-                                "Leave a little room\nfor the light",
-                                fontSize = p.size.coerceAtMost(40f).sp,
+                                "光を迎えて",
+                                fontSize = size.sp,
+                                lineHeight = (size * 1.25f).sp,
                                 color = p.color?.let { Color(it) } ?: accent,
                             )
                             Text(
-                                "为光，留一点空隙",
+                                "迎接微光",
                                 color = spec.translation.color?.let { Color(it) } ?: accent,
                             )
                         }
@@ -877,19 +884,13 @@ private fun Home(
     fullscreen: Boolean,
     toggleFullscreen: () -> Unit,
     modelSettings: () -> Unit,
+    sideControls: Boolean,
+    onTab: (String) -> Unit,
 ) {
     val t = s.playback.track
     if (t == null) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(24.dp))
-            LandscapeCover(Modifier.size(220.dp).clip(RoundedCornerShape(28.dp)))
-            Spacer(Modifier.height(32.dp))
-            Text("等待本机播放", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(24.dp))
-            val context = LocalContext.current
+        val context = LocalContext.current
+        val actions: @Composable () -> Unit = {
             Column(
                 Modifier.widthIn(max = 360.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -907,7 +908,36 @@ private fun Home(
                     Text("先看看预览 →")
                 }
             }
-            Spacer(Modifier.height(20.dp))
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxHeight < 480.dp
+            val scroll = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            if (compact && maxWidth >= 500.dp) {
+                Row(
+                    scroll.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        LandscapeCover(Modifier.size(128.dp).clip(RoundedCornerShape(20.dp)))
+                        Spacer(Modifier.height(10.dp))
+                        Text("等待本机播放", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    actions()
+                }
+            } else {
+                Column(scroll, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
+                    if (!compact) {
+                        LandscapeCover(Modifier.size(220.dp).clip(RoundedCornerShape(28.dp)))
+                        Spacer(Modifier.height(32.dp))
+                    }
+                    Text("等待本机播放", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
+                    actions()
+                    Spacer(Modifier.height(20.dp))
+                }
+            }
         }
         return
     }
@@ -923,17 +953,17 @@ private fun Home(
         if (s.prefs.songMotion) graph.songMotionNotes(t.key) else SongMotionNotes()
     }
     val motionContextKey = remember(t, motionNotes) { SongMotionProtocol.song(t, motionNotes).toString() }
-    var motionResult by remember(t.key, motionHash, motionSource, motionUrl, motionModel, motionConsent, motionContextKey) {
+    var motionResult by remember(t.key, motionHash, motionSource, motionUrl, motionModel, motionConsent, motionContextKey, s.modelRevision) {
         mutableStateOf<SongMotionResult?>(null)
     }
     var motionRetry by remember(t.key, motionHash, motionSource) { mutableIntStateOf(0) }
-    LaunchedEffect(graph, lifecycle, t.key, motionHash, motionSource, motionUrl, motionModel, motionConsent, motionContextKey, motionRetry) {
-        val lyrics = motionLyrics ?: return@LaunchedEffect
+    LaunchedEffect(graph, lifecycle, t, motionHash, motionSource, motionUrl, motionModel, motionConsent, motionContextKey, s.modelRevision, motionRetry) {
+        if (motionLyrics == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (motionResult != null && motionResult != SongMotionResult.Loading) return@repeatOnLifecycle
             motionResult = SongMotionResult.Loading
             motionResult = try {
-                graph.songMotion.load(t, lyrics, motionNotes, motionUrl, motionModel, motionConsent)
+                graph.currentMotion(s, motionNotes)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -976,10 +1006,8 @@ private fun Home(
             graph.demoPlay()
         }
     }
-    Column(
-        Modifier.fillMaxSize().testTag(if (fullscreen) "fullscreen-lyrics" else "home-lyrics")
-    ) {
-        Spacer(Modifier.height(16.dp))
+    val reader: @Composable ColumnScope.() -> Unit = {
+        Spacer(Modifier.height(if (sideControls) 6.dp else 16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 TrackMarquee(t.title, s.prefs.reduced, title = true)
@@ -1003,8 +1031,8 @@ private fun Home(
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)) {
-            val wide = maxWidth >= 700.dp
-            val coverHeight = (maxHeight - 64.dp).coerceAtLeast(60.dp).coerceAtMost(360.dp)
+            val wide = !sideControls && maxWidth >= 700.dp && maxHeight >= 180.dp
+            val coverHeight = (maxHeight - 64.dp).coerceIn(0.dp, 360.dp)
             Row(
                 Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(60.dp),
@@ -1019,7 +1047,7 @@ private fun Home(
                             else Modifier
                         )
                 ) {
-                    LyricBackground(s, bleed = if (wide) 0.dp else 24.dp, motionLegibility = motionPlan != null) {
+                    LyricBackground(s, bleed = if (wide || sideControls) 0.dp else 24.dp, motionLegibility = motionPlan != null) {
                         if (s.lyrics != null && s.lyrics.lines.isNotEmpty())
                             key(t.key) { LyricStage(s, style, active, lyricPosition, motionPlan) }
                         else
@@ -1059,6 +1087,8 @@ private fun Home(
                             Text(
                                 t.album,
                                 Modifier.padding(top = 12.dp),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Italic,
                                 fontSize = 17.sp,
@@ -1066,7 +1096,8 @@ private fun Home(
                     }
             }
         }
-        LyricControlsReveal(!fullscreen, s.prefs.reduced) {
+    }
+    val controls: @Composable () -> Unit = {
             Column {
                 when (val result = motionResult) {
                     SongMotionResult.Loading -> Text("正在生成歌曲动效…", fontSize = 12.sp)
@@ -1078,6 +1109,7 @@ private fun Home(
                         onClick = {
                             if (result.reason.openSettings) modelSettings()
                             else {
+                                graph.cancelMotion()
                                 motionResult = null
                                 motionRetry++
                             }
@@ -1211,6 +1243,37 @@ private fun Home(
                 }
                 PlaybackFooter(s, graph, t, position)
             }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().testTag(if (fullscreen) "fullscreen-lyrics" else "home-lyrics")) {
+        if (sideControls) {
+            val panelWidth = (maxWidth * .43f).coerceIn(minOf(maxWidth * .52f, 310.dp), 380.dp)
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight(), content = reader)
+                AnimatedVisibility(
+                    visible = !fullscreen,
+                    enter = expandHorizontally(tween(if (s.prefs.reduced) 0 else 360)) +
+                        fadeIn(tween(if (s.prefs.reduced) 0 else 220)),
+                    exit = shrinkHorizontally(tween(if (s.prefs.reduced) 0 else 360)) +
+                        fadeOut(tween(if (s.prefs.reduced) 0 else 140)),
+                ) {
+                    Column(Modifier.padding(start = 20.dp).width(panelWidth).fillMaxHeight()) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+                            controls()
+                        }
+                        Dock("home", onTab)
+                    }
+                }
+            }
+        } else {
+            val controlHeight = maxHeight * .52f
+            Column(Modifier.fillMaxSize()) {
+                reader()
+                LyricControlsReveal(!fullscreen, s.prefs.reduced) {
+                    Column(Modifier.heightIn(max = controlHeight).verticalScroll(rememberScrollState())) {
+                        controls()
+                    }
+                }
+            }
         }
     }
 }
@@ -1220,8 +1283,9 @@ private fun PlaybackFooter(s: ScreenState, graph: AppGraph, t: Track, clock: Sta
     val second by remember(clock) { derivedStateOf { clock.value / 1000 } }
     val position = second * 1000
     if (s.demo) {
+        val sliderMs by remember(clock) { derivedStateOf { clock.value / 80 * 80 } }
         Slider(
-            value = clock.value.toFloat().coerceIn(0f, t.duration.toFloat()),
+            value = sliderMs.toFloat().coerceIn(0f, t.duration.toFloat()),
             onValueChange = { graph.demoSeek(it.toLong()) },
             valueRange = 0f..t.duration.toFloat(),
             modifier = Modifier.height(22.dp).semantics { contentDescription = "预览时间轴" },

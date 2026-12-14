@@ -83,6 +83,18 @@ internal class SongMotionRepository(
 ) {
     private val lock = Mutex()
     private val protocol = SongMotionProtocol(context)
+    // Keep only the last incomplete song in memory. Never present a partial plan as a cache hit.
+    private data class Checkpoint(
+        val id: String, val batch: SongMotionProtocol.Batch, val limit: Int, val structured: Boolean,
+    )
+    private var checkpoint: Checkpoint? = null
+
+    suspend fun clearCache() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            checkpoint = null
+            store.clearCache("motion")
+        }
+    }
 
     suspend fun load(
         track: Track,
@@ -99,26 +111,29 @@ internal class SongMotionRepository(
             val contextHash = digest(song.toString())
             fun cacheId(version: Int) =
                 digest("song-motion:$version:${track.key}:$contextHash:${lyrics.source}:${lyrics.hash}:$baseUrl:$model")
-            fun cached(version: Int): SongMotionPlan? = store.get("cache", cacheId(version))?.let { saved ->
+            fun cached(version: Int): SongMotionPlan? = store.get("motion", cacheId(version))?.let { saved ->
                 runCatching { protocol.decode(jsonObject(saved), inputs, lyrics.lines.size) }.getOrNull()
                     ?.lines?.takeIf { it.isNotEmpty() }?.let(::SongMotionPlan)
             }
+            val id = cacheId(SongMotionProtocol.FORMAT_VERSION)
+            val resume = checkpoint?.takeIf { it.id == id }
+            checkpoint = null
             cached(SongMotionProtocol.FORMAT_VERSION)?.let { return@withLock SongMotionResult.Ready(it) }
 
             fun withoutConfiguration() = cached(SongMotionProtocol.LEGACY_FORMAT_VERSION)
                 ?.let { SongMotionResult.Ready(it) } ?: SongMotionResult.NeedsConfiguration
             if (!consent || model.isBlank()) return@withLock withoutConfiguration()
             val uri = modelApiUri(baseUrl) ?: return@withLock withoutConfiguration()
-            val key = secrets.read()
+            val key = secrets.read(baseUrl)
             if (key.isBlank()) return@withLock withoutConfiguration()
 
             // Brief track changes should not start a paid request.
             delay(400)
-            var design: SongMotionProtocol.Design? = null
-            val lines = linkedMapOf<Int, LyricLineMotion>()
-            val accepted = mutableListOf<JSONObject>()
+            var design = resume?.batch?.design
+            val lines = resume?.batch?.lines.orEmpty().toMutableMap()
+            val accepted = resume?.batch?.rows.orEmpty().toMutableList()
             val endpoint = baseUrl.trimEnd('/')
-            var structured = SongMotionProtocol.supportsStructuredOutput(uri)
+            var structured = resume?.structured ?: SongMotionProtocol.supportsStructuredOutput(uri)
             suspend fun generate(batch: List<SongMotionProtocol.Input>, repairResponse: Boolean = false): SongMotionProtocol.Batch {
                 suspend fun send(): JSONObject {
                     currentCoroutineContext().ensureActive()
@@ -138,16 +153,17 @@ internal class SongMotionRepository(
                 else protocol.decodeCompletion(response, batch, lyrics.lines.size, design)
             }
 
-            var offset = 0
+            var offset = accepted.size
+            var batchLimit = resume?.limit ?: 100
             fun failure(reason: SongMotionFailure): SongMotionResult.Failed {
                 Log.i(TAG, "Model batch did not complete: ${reason.name}")
                 val plan = design?.let { validated ->
+                    checkpoint = Checkpoint(id, SongMotionProtocol.Batch(validated, lines, accepted), batchLimit, structured)
                     val inherited = protocol.withInheritedStyles(inputs.subList(offset, inputs.size), validated)
                     SongMotionPlan(lines + inherited)
                 } ?: cached(SongMotionProtocol.LEGACY_FORMAT_VERSION)
                 return SongMotionResult.Failed(reason, plan)
             }
-            var batchLimit = 100
             while (offset < inputs.size) {
                 var count = minOf(batchLimit, inputs.size - offset)
                 val plan = try {
@@ -180,7 +196,7 @@ internal class SongMotionRepository(
             }
             val completeDesign = design ?: return@withLock failure(SongMotionFailure.FORMAT)
             currentCoroutineContext().ensureActive()
-            store.put("cache", cacheId(SongMotionProtocol.FORMAT_VERSION),
+            store.put("motion", id,
                 SongMotionProtocol.document(completeDesign, accepted).toString())
             SongMotionResult.Ready(SongMotionPlan(lines))
         }

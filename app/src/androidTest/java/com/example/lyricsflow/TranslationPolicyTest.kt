@@ -4,6 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.lyricsflow.core.*
 import com.example.lyricsflow.data.ApiFailure
 import com.example.lyricsflow.data.MusicHttp
+import com.example.lyricsflow.data.Secrets
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -23,12 +24,11 @@ class TranslationPolicyTest {
         val baseUrl = "https://model.example.test/v1"
         val requestedUrl = AtomicReference<String>()
         val transportFailure = IOException("Test transport stopped before sending a request")
-        val graph = AppGraph(app, monitorPlayback = false, musicHttp = MusicHttp { url ->
+        val graph = AppGraph(app, monitorPlayback = false, secrets = Secrets(app, "qa-model"), musicHttp = MusicHttp { url ->
             requestedUrl.set(url.toString())
             throw transportFailure
         })
         val previous = graph.state.value.prefs
-        val previousSecret = graph.secrets.read()
         val settings = app.getSharedPreferences("settings", 0)
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
         val charsKey = "translation-chars:$day"
@@ -55,7 +55,7 @@ class TranslationPolicyTest {
                     state.value.copy(
                         lyrics = Lyrics(longSong, Provider.LOCAL)
                     )
-                graph.secrets.write("local-test-placeholder")
+                graph.secrets.write("local-test-placeholder", baseUrl)
                 graph.preferences(
                     previous.copy(
                         translationUrl = baseUrl,
@@ -79,7 +79,7 @@ class TranslationPolicyTest {
                 }
                 .commit()
             instrumentation.runOnMainSync {
-                graph.secrets.write(previousSecret)
+                graph.secrets.write("")
                 graph.preferences(previous)
             }
             graph.scope.cancel()

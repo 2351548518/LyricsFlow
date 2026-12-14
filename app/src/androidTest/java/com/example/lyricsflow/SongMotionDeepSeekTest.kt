@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.lyricsflow.core.*
 import com.example.lyricsflow.data.ApiFailure
+import com.example.lyricsflow.data.Secrets
 import com.example.lyricsflow.data.SongMotionProtocol
 import com.example.lyricsflow.data.SongMotionResult
 import com.example.lyricsflow.ui.FlowApp
@@ -32,7 +33,7 @@ class SongMotionDeepSeekTest {
         var firstFinishReason = ""
         val responseSummary = mutableListOf<String>()
         lateinit var graph: AppGraph
-        graph = AppGraph(compose.activity.application, monitorPlayback = false,
+        graph = AppGraph(compose.activity.application, monitorPlayback = false, secrets = Secrets(compose.activity.application, "qa-model"),
             songMotionPost = { url, body, key ->
                 val first = ++requests == 1
                 val structured = url.endsWith("/responses")
@@ -53,7 +54,6 @@ class SongMotionDeepSeekTest {
         val keyFile = File(graph.app.cacheDir, "song-motion-live-key")
         val key = try { keyFile.readText().trim() } finally { keyFile.delete() }
         require(key.isNotBlank()) { "Live QA requires a test credential" }
-        val originalKey = graph.secrets.read()
         val original = graph.state.value.prefs
         val track = Track("夜渡", "LyricsFlow 示例曲", "动效验证 ${UUID.randomUUID()}", duration = 36_000,
             genre = "Acoustic folk ballad", description = "A solitary walk home across a river at night.")
@@ -66,7 +66,7 @@ class SongMotionDeepSeekTest {
             Line(23_000, 36_000, "風の音が遠くなる", "风声渐渐远去"),
         ), Provider.LOCAL)
         try {
-            graph.secrets.write(key)
+            graph.secrets.write(key, SongMotionProtocol.DEFAULT_URL)
             val result = runBlocking {
                 graph.songMotion.load(track, lyrics, SongMotionNotes(), SongMotionProtocol.DEFAULT_URL,
                     SongMotionProtocol.DEFAULT_MODEL, consent = true)
@@ -125,7 +125,7 @@ class SongMotionDeepSeekTest {
         } finally {
             compose.runOnUiThread { graph.preferences(original) }
             graph.scope.cancel()
-            graph.secrets.write(originalKey)
+            graph.secrets.write("")
         }
     }
 }

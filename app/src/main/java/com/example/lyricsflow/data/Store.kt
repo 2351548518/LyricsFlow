@@ -16,44 +16,88 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Store(context: Context) : SQLiteOpenHelper(context, "lyricsflow.db", null, 1) {
+class Store(context: Context, name: String = "lyricsflow.db") : SQLiteOpenHelper(context, name, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE entries (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind,id))"
         )
+        createCacheIndex(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("需要显式数据库迁移")
+        check(oldVersion == 1 && newVersion == 2)
+        // v1 wrote complete motion documents under hashed IDs alongside HTTP responses.
+        db.execSQL("""UPDATE entries SET kind='motion'
+            WHERE kind='cache' AND body LIKE '{"format":"lyricsflow.song-motion",%'""")
+        createCacheIndex(db)
+    }
+
+    private fun createCacheIndex(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX entries_updated ON entries(kind,updated)")
+        db.execSQL("CREATE TABLE cache_usage (kind TEXT PRIMARY KEY, bytes INTEGER NOT NULL)")
+        for (kind in listOf("cache", "motion")) {
+            db.execSQL("""INSERT INTO cache_usage SELECT ?, COALESCE(SUM(length(CAST(body AS BLOB))),0)
+                FROM entries WHERE kind=?""", arrayOf(kind, kind))
+        }
+        // SQLite rolls the counters back along with the data, including during bulk restores.
+        db.execSQL("""CREATE TRIGGER cache_insert AFTER INSERT ON entries
+            WHEN NEW.kind IN ('cache','motion') BEGIN
+            UPDATE cache_usage SET bytes=bytes+length(CAST(NEW.body AS BLOB)) WHERE kind=NEW.kind;
+            END""")
+        db.execSQL("""CREATE TRIGGER cache_delete AFTER DELETE ON entries
+            WHEN OLD.kind IN ('cache','motion') BEGIN
+            UPDATE cache_usage SET bytes=bytes-length(CAST(OLD.body AS BLOB)) WHERE kind=OLD.kind;
+            END""")
+    }
+
+    @Synchronized
+    fun cacheBytes(kind: String): Long =
+        readableDatabase.rawQuery("SELECT bytes FROM cache_usage WHERE kind=?", arrayOf(kind))
+            .use { check(it.moveToFirst()); it.getLong(0) }
+
+    private fun trimCache(db: SQLiteDatabase, kind: String, limit: Long) {
+        var remaining = cacheBytes(kind) - limit
+        while (remaining > 0) {
+            var count = 0
+            db.rawQuery("""SELECT length(CAST(body AS BLOB)) FROM entries
+                WHERE kind=? ORDER BY updated,rowid LIMIT 64""", arrayOf(kind)).use { rows ->
+                while (remaining > 0 && rows.moveToNext()) {
+                    remaining -= rows.getLong(0)
+                    count++
+                }
+            }
+            check(count > 0)
+            db.execSQL("""DELETE FROM entries WHERE rowid IN
+                (SELECT rowid FROM entries WHERE kind=? ORDER BY updated,rowid LIMIT ?)""", arrayOf<Any>(kind, count))
+        }
     }
 
     @Synchronized
     fun put(kind: String, id: String, body: String) {
-        writableDatabase.insertWithOnConflict(
-            "entries",
-            null,
-            ContentValues().apply {
-                put("kind", kind)
-                put("id", id)
-                put("body", body)
-                put("updated", System.currentTimeMillis())
-            },
-            SQLiteDatabase.CONFLICT_REPLACE,
-        )
-        if (kind == "cache") {
-            fun bytes() =
-                readableDatabase
-                    .rawQuery(
-                        "SELECT COALESCE(SUM(length(CAST(body AS BLOB))),0) FROM entries WHERE kind='cache'",
-                        null,
-                    )
-                    .use {
-                        it.moveToFirst()
-                        it.getLong(0)
-                    }
-            while (bytes() > 100L * 1024 * 1024) writableDatabase.execSQL(
-                "DELETE FROM entries WHERE kind='cache' AND id=(SELECT id FROM entries WHERE kind='cache' ORDER BY updated ASC LIMIT 1)"
-            )
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("kind", kind)
+            put("id", id)
+            put("body", body)
+            put("updated", System.currentTimeMillis())
+        }
+        val limit = when (kind) {
+            "cache" -> 100L * 1024 * 1024
+            "motion" -> 32L * 1024 * 1024
+            else -> {
+                db.replaceOrThrow("entries", null, values)
+                return
+            }
+        }
+        db.beginTransaction()
+        try {
+            // REPLACE can skip the implicit delete trigger. Delete explicitly for exact accounting.
+            db.delete("entries", "kind=? AND id=?", arrayOf(kind, id))
+            db.insertOrThrow("entries", null, values)
+            trimCache(db, kind, limit)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -76,7 +120,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "lyricsflow.db", null,
             }
 
     @Synchronized
-    fun all(kind: String): List<Pair<String, String>> =
+    internal fun savedIds(): List<String> =
+        readableDatabase.rawQuery(
+            "SELECT id FROM entries WHERE kind='saved' ORDER BY updated DESC,rowid DESC", null
+        ).use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
+
+    @Synchronized
+    internal fun visit(kind: String, consume: (String, String) -> Unit) {
         readableDatabase
             .query(
                 "entries",
@@ -85,9 +135,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "lyricsflow.db", null,
                 arrayOf(kind),
                 null,
                 null,
-                "updated DESC",
+                "updated DESC,rowid DESC",
             )
-            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
+            .use { c -> while (c.moveToNext()) consume(c.getString(0), c.getString(1)) }
+    }
+
+    fun all(kind: String): List<Pair<String, String>> =
+        buildList { visit(kind) { id, body -> add(id to body) } }
 
     /** Check the current recording and persist both user-data copies under one write transaction. */
     @Synchronized
@@ -112,8 +166,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "lyricsflow.db", null,
     }
 
     @Synchronized
-    fun clearCache() {
-        writableDatabase.delete("entries", "kind=?", arrayOf("cache"))
+    fun clearCache(kind: String = "cache") {
+        require(kind == "cache" || kind == "motion")
+        writableDatabase.delete("entries", "kind=?", arrayOf(kind))
     }
 
     @Synchronized
@@ -138,6 +193,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "lyricsflow.db", null,
 
 class Secrets(context: Context, private val slot: String = "key") {
     private val prefs = context.getSharedPreferences("credentials", Context.MODE_PRIVATE)
+    // Older releases saved one unscoped key. Only the service configured at startup may use it.
+    private val legacyService = if (slot == "key")
+        modelServiceId(context.getSharedPreferences("settings", 0).getString("url", "").orEmpty())
+    else null
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -159,16 +218,18 @@ class Secrets(context: Context, private val slot: String = "key") {
 
     // Credentials must be durable before a login/rotation is reported as successful.
     @android.annotation.SuppressLint("ApplySharedPref", "UseKtx")
-    fun write(value: String) {
+    fun write(value: String, modelUrl: String? = null) {
         if (value.isEmpty()) {
-            check(prefs.edit().remove(slot).commit()) { "无法安全清除登录凭证" }
+            check(prefs.edit().remove(slot).remove("$slot:service").commit()) { "无法安全清除登录凭证" }
             return
         }
+        val service = modelUrl?.let { requireNotNull(modelServiceId(it)) }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key())
         check(
             prefs
                 .edit()
+                .putString("$slot:service", service)
                 .putString(
                     slot,
                     Base64.encodeToString(c.iv + c.doFinal(value.toByteArray()), Base64.NO_WRAP),
@@ -179,8 +240,14 @@ class Secrets(context: Context, private val slot: String = "key") {
         }
     }
 
-    fun read(): String = runCatching {
-        val b = Base64.decode(prefs.getString(slot, null) ?: return "", Base64.NO_WRAP)
+    fun read(modelUrl: String? = null): String = runCatching {
+        // Take one snapshot so a concurrent save cannot mix the old binding with a new key.
+        val snapshot = prefs.all
+        if (modelUrl != null) {
+            val service = modelServiceId(modelUrl) ?: return ""
+            if ((snapshot["$slot:service"] ?: legacyService) != service) return ""
+        }
+        val b = Base64.decode(snapshot[slot] as? String ?: return "", Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b.copyOfRange(0, 12)))
         String(c.doFinal(b.copyOfRange(12, b.size)))

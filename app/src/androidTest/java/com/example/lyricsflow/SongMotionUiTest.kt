@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.width
 import com.example.lyricsflow.core.*
+import com.example.lyricsflow.data.Secrets
 import com.example.lyricsflow.data.SongMotionProtocol
 import com.example.lyricsflow.ui.FlowApp
 import com.example.lyricsflow.ui.LocalLyricInk
@@ -38,6 +39,37 @@ import org.junit.Test
 
 class SongMotionUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun changingServiceResetsConsentAndCannotReuseThePreviousKey() {
+        val graph = AppGraph(compose.activity.application, monitorPlayback = false, secrets = Secrets(compose.activity.application, "qa-model"))
+        val old = graph.state.value.prefs
+        val first = "https://a.invalid/v1"
+        val second = "https://b.invalid/v1"
+        try {
+            graph.secrets.write("placeholder", first)
+            compose.activityRule.scenario.onActivity {
+                graph.preferences(Preferences(translationUrl = first, model = "qa", consent = true))
+                it.setContent { FlowApp(graph) }
+            }
+            compose.onNodeWithText("我的", useUnmergedTree = true).performClick()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("AI 模型与功能"))
+            compose.onNodeWithText("AI 模型与功能").performClick()
+            compose.onNode(hasSetTextAction() and hasText(first)).performTextReplacement(second)
+            compose.onNodeWithText("允许向模型发送歌词及所需歌曲资料，服务可能收费").performScrollTo().assertIsOff()
+            compose.onNodeWithText("保存模型配置").performScrollTo().performClick()
+            compose.waitUntil(5000) { graph.state.value.message.contains("重新填写") }
+            assertEquals(first, graph.state.value.prefs.translationUrl)
+            assertEquals("placeholder", graph.secrets.read("https://A.invalid:443/v1/"))
+            assertEquals("", graph.secrets.read(second))
+            assertEquals("", graph.secrets.read("https://a.invalid:8443/v1"))
+            assertEquals("", graph.secrets.read("https://a.invalid/other"))
+        } finally {
+            compose.runOnUiThread { graph.preferences(old) }
+            graph.secrets.write("")
+            graph.scope.cancel()
+        }
+    }
+
 
     @Test fun coloredAndGradientTextKeepADarkOutlineOnBrightCoverPatches() {
         val text = buildAnnotatedString {
@@ -74,7 +106,7 @@ class SongMotionUiTest {
         val calls = AtomicInteger()
         val songInfo = AtomicReference<JSONObject>()
         val model = "motion-qa-${UUID.randomUUID()}"
-        val graph = AppGraph(compose.activity.application, monitorPlayback = false, songMotionPost = { url, body, key ->
+        val graph = AppGraph(compose.activity.application, monitorPlayback = false, secrets = Secrets(compose.activity.application, "qa-model"), songMotionPost = { url, body, key ->
             assertEquals(SongMotionProtocol.DEFAULT_URL + "/responses", url)
             assertEquals("motion-test-credential", key)
             assertEquals(model, body.getString("model"))
@@ -102,10 +134,9 @@ class SongMotionUiTest {
             motionStructuredResponse(document)
         })
         val original = graph.state.value.prefs
-        val originalKey = graph.secrets.read()
         var restoreNotes: Pair<String, SongMotionNotes>? = null
         try {
-            graph.secrets.write("motion-test-credential")
+            graph.secrets.write("motion-test-credential", SongMotionProtocol.DEFAULT_URL)
             compose.runOnUiThread {
                 graph.preferences(original.copy(songMotion = false, consent = true, autoTranslate = false,
                     romanization = false, free = false, reduced = true,
@@ -200,7 +231,7 @@ class SongMotionUiTest {
             restoreNotes?.let { (trackKey, notes) -> graph.saveSongMotionNotes(trackKey, notes) }
             compose.runOnUiThread { graph.preferences(original) }
             graph.scope.cancel()
-            graph.secrets.write(originalKey)
+            graph.secrets.write("")
         }
     }
 

@@ -181,7 +181,12 @@ object StyleCodec {
 }
 
 object Transfer {
-    fun lyricPackage(t: Track, l: Lyrics, delay: Long) =
+    private val backupKinds = listOf("binding", "commentBinding", "lyrics", "saved", "style", "selection")
+    private const val MAX_PER_KIND = 3000
+    private const val MAX_BODY_BYTES = 16_000_000
+
+    // Playback calibration belongs to the local track/source, not the lyric timestamps.
+    fun lyricPackage(t: Track, l: Lyrics) =
         lyricsJson(l)
             .put("format", "lyricsflow.lyrics")
             .put("schemaVersion", "1.0")
@@ -193,7 +198,6 @@ object Transfer {
                     .put("providerTrackId", t.sourceId.ifBlank { null })
                     .put("attribution", l.source.label),
             )
-            .put("delayMs", delay)
             .toString(2)
 
     fun importLyrics(raw: String, duration: Long): Pair<Track?, Lyrics> {
@@ -241,27 +245,34 @@ object Transfer {
         fun add(name: String, text: String) {
             files[name] = text.toByteArray(Charsets.UTF_8)
         }
+        // Preserve the v1.0 layout for small backups. A single match can create three records.
+        val data = ByteArrayOutputStream()
+        var count = 0
+        var size = 0L
+        data.write('['.code)
+        synchronized(graph.store) {
+            for (kind in backupKinds) {
+                var entries = 0
+                graph.store.visit(kind) { id, body ->
+                    require(++entries <= MAX_PER_KIND) { "单类资料超过 3000 项，无法生成完整备份" }
+                    size += body.toByteArray().size
+                    require(size <= MAX_BODY_BYTES) { "资料超过 16 MB，无法生成完整备份" }
+                    if (count++ > 0) data.write(','.code)
+                    val record = JSONObject().put("kind", kind).put("id", id).put("body", body)
+                    data.write(record.toString().toByteArray())
+                    require(data.size() < 20_000_000) { "备份超过 20 MB" }
+                }
+            }
+        }
+        data.write(']'.code)
         add(
             "manifest.json",
             JSONObject()
                 .put("format", "lyricsflow.backup")
-                .put("schemaVersion", "1.0")
+                .put("schemaVersion", if (count <= MAX_PER_KIND) "1.0" else "1.1")
                 .toString(),
         )
-        val rows = JSONArray()
-        var size = 0
-        for (k in
-            listOf("binding", "commentBinding", "lyrics", "saved", "style", "selection")) graph
-            .store
-            .all(k)
-            .forEach { (id, body) ->
-                size += body.toByteArray().size
-                require(size <= 16_000_000 && rows.length() < 3000) {
-                    "资料超过单份备份 16 MB／3000 项限制，请先导出部分歌词"
-                }
-                rows.put(JSONObject().put("kind", k).put("id", id).put("body", body))
-            }
-        add("data.json", rows.toString())
+        files["data.json"] = data.toByteArray()
         val p = graph.state.value.prefs
         val settings =
             JSONObject()
@@ -293,6 +304,7 @@ object Transfer {
                 ),
             )
         add("settings.json", settings.toString())
+        require(files.values.sumOf { it.size.toLong() } <= 20_000_000) { "备份超过 20 MB" }
         return files
     }
 
@@ -306,29 +318,24 @@ object Transfer {
         require(files.values.sumOf { it.size.toLong() } <= 20_000_000) { "备份超过 20 MB" }
         fun content(name: String) = files[name]?.toString(Charsets.UTF_8)
         val manifest = jsonObject(content("manifest.json") ?: error("缺少 manifest"))
-        require(
-            manifest.getString("format") == "lyricsflow.backup" &&
-                manifest.getString("schemaVersion") == "1.0"
-        )
+        val version = manifest.getString("schemaVersion")
+        require(manifest.getString("format") == "lyricsflow.backup" && version in setOf("1.0", "1.1"))
         val a = jsonArray(content("data.json") ?: error("缺少数据"))
-        require(a.length() <= 3000)
+        require(a.length() <= if (version == "1.0") MAX_PER_KIND else MAX_PER_KIND * backupKinds.size)
+        val counts = mutableMapOf<String, Int>()
+        var bodyBytes = 0L
         val rows =
             (0 until a.length()).map {
                 val r = a.getJSONObject(it)
                 val k = r.getString("kind")
                 val id = r.getString("id")
                 val b = r.getString("body")
-                require(
-                    k in
-                        listOf(
-                            "binding",
-                            "commentBinding",
-                            "lyrics",
-                            "saved",
-                            "style",
-                            "selection",
-                        ) && id.length <= 300
-                )
+                require(k in backupKinds && id.length <= 300)
+                val count = counts.getOrDefault(k, 0) + 1
+                require(count <= MAX_PER_KIND) { "单类资料超过 3000 项" }
+                counts[k] = count
+                bodyBytes += b.toByteArray().size
+                require(bodyBytes <= MAX_BODY_BYTES) { "资料超过 16 MB" }
                 when (k) {
                     "selection" -> SongSelection.read(id, jsonObject(b))
                     "binding" -> readTrack(jsonObject(b))

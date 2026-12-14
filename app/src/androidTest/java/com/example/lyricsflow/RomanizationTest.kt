@@ -79,7 +79,7 @@ class RomanizationTest {
             val line = readLyrics(JSONObject(cached.third)).lines.single()
             assertEquals("kimi no koe", line.romanization); assertEquals("你的声音", line.translation)
             assertEquals(parts, line.alignment)
-            val packaged = Transfer.importLyrics(Transfer.lyricPackage(t, f.graph.state.value.lyrics!!, 0), 60000).second
+            val packaged = Transfer.importLyrics(Transfer.lyricPackage(t, f.graph.state.value.lyrics!!), 60000).second
             assertEquals(line, packaged.lines.single())
             f.main { f.graph.browseLocal(t.copy(title = "Other"), original) }
             f.main { assertFalse(f.graph.applyTranslation(romanized, original.hash, t.key, Provider.LOCAL, true)) }

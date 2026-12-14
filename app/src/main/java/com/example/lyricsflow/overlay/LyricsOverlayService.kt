@@ -13,6 +13,7 @@ import android.view.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import com.example.lyricsflow.MainActivity
 import com.example.lyricsflow.R
 import com.example.lyricsflow.core.*
@@ -160,9 +161,7 @@ class LyricsOverlayService : Service() {
                     x = prefs.getInt("x", dp(20)).coerceIn(0, maxW - width)
                     y = constrainY(prefs.getInt("y", dp(180)), 0)
                 }
-        val move = controlIcon(R.drawable.ic_overlay_move, "拖动悬浮窗").apply {
-            setOnTouchListener(windowDrag(resize = false))
-        }
+        val move = dragHandle(R.drawable.ic_overlay_move, "拖动悬浮窗", resize = false)
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(
@@ -172,9 +171,7 @@ class LyricsOverlayService : Service() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
             addView(
-                controlIcon(R.drawable.ic_overlay_resize, "调整悬浮窗宽度").apply {
-                    setOnTouchListener(windowDrag(resize = true))
-                },
+                dragHandle(R.drawable.ic_overlay_resize, "调整悬浮窗宽度", resize = true),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
         }
@@ -240,15 +237,42 @@ class LyricsOverlayService : Service() {
     private fun constrainY(y: Int, height: Int) =
         y.coerceIn(0, (resources.displayMetrics.heightPixels - height).coerceAtLeast(0))
 
-    private fun windowDrag(resize: Boolean): View.OnTouchListener {
-        val slop = ViewConfiguration.get(this).scaledTouchSlop
+    // A drag has no single tap equivalent. Expose each direction as a separate TalkBack action.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun dragHandle(icon: Int, label: String, resize: Boolean) = controlIcon(icon, label).apply {
+        val step = dp(24)
+        fun action(name: String, dx: Int = 0, dy: Int = 0) {
+            ViewCompat.addAccessibilityAction(this, name) { _, _ ->
+                val direction = if (layoutDirection == View.LAYOUT_DIRECTION_RTL && !resize) -1 else 1
+                adjustWindow(resize, params.x, params.y, params.width, dx * direction, dy)
+                savePosition()
+                true
+            }
+        }
+        if (resize) {
+            action("加宽", step)
+            action("缩窄", -step)
+        } else {
+            action("左移", -step)
+            action("右移", step)
+            action("上移", dy = -step)
+            action("下移", dy = step)
+            ViewCompat.addAccessibilityAction(this, "复位悬浮窗") { _, _ ->
+                params.width = minOf(dp(310), resources.displayMetrics.widthPixels)
+                adjustWindow(false, dp(20), dp(180), params.width, 0, 0)
+                savePosition()
+                true
+            }
+        }
+
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
         var startX = 0f
         var startY = 0f
         var startLeft = 0
         var startTop = 0
         var startWidth = 0
         var dragging = false
-        return View.OnTouchListener { view, event ->
+        setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.rawX
@@ -263,22 +287,24 @@ class LyricsOverlayService : Service() {
                     val dx = ((event.rawX - startX) * direction).toInt()
                     val dy = (event.rawY - startY).toInt()
                     dragging = dragging || abs(dx) > slop || (!resize && abs(dy) > slop)
-                    if (dragging) {
-                        val screenWidth = resources.displayMetrics.widthPixels
-                        if (resize) {
-                            val maxWidth = (screenWidth - params.x).coerceAtLeast(0)
-                            params.width = (startWidth + dx).coerceIn(minOf(dp(200), maxWidth), maxWidth)
-                        } else {
-                            params.x = (startLeft + dx).coerceIn(0, (screenWidth - params.width).coerceAtLeast(0))
-                            params.y = constrainY(startTop + dy, panel?.height ?: 0)
-                        }
-                        updateWindow()
-                    }
+                    if (dragging) adjustWindow(resize, startLeft, startTop, startWidth, dx, dy)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) savePosition()
             }
             true
         }
+    }
+
+    private fun adjustWindow(resize: Boolean, left: Int, top: Int, width: Int, dx: Int, dy: Int) {
+        val screenWidth = resources.displayMetrics.widthPixels
+        if (resize) {
+            val maxWidth = (screenWidth - params.x).coerceAtLeast(0)
+            params.width = (width + dx).coerceIn(minOf(dp(200), maxWidth), maxWidth)
+        } else {
+            params.x = (left + dx).coerceIn(0, (screenWidth - params.width).coerceAtLeast(0))
+            params.y = constrainY(top + dy, panel?.height ?: 0)
+        }
+        updateWindow()
     }
 
     private fun updateWindow() {

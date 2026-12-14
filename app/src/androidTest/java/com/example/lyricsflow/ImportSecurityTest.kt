@@ -52,7 +52,8 @@ class ImportSecurityTest {
         val lines = LyricParser.parse(raw)
         assertEquals("A day", lines.single().text)
         val lyrics = Lyrics(lines, Provider.LOCAL)
-        val exported = Transfer.lyricPackage(Track("Test", duration = 5000), lyrics, 500)
+        val exported = Transfer.lyricPackage(Track("Test", duration = 5000), lyrics)
+        assertFalse(org.json.JSONObject(exported).has("delayMs"))
         val result = Transfer.importLyrics(exported, 5000)
         assertEquals(lyrics.lines, result.second.lines)
         assertThrows(Exception::class.java) {

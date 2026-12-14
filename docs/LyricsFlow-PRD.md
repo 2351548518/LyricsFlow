@@ -813,7 +813,7 @@ V1 提供参数设置及 JSON 导入，不承诺可视化生成所有复杂主�
 | 扩展名 | 内容 | 用途 |
 | --- | --- | --- |
 | `.lfstyle.json` | 单个主题的版本化 JSON | 主题分享、导入与导出 |
-| `.lflyrics.json` | 单曲统一歌词模型、轨道、来源、可选用户偏移 | 完整保留逐字 / 双语信息 |
+| `.lflyrics.json` | 单曲统一歌词模型、轨道、来源，不携带本机校准 | 完整保留逐字 / 双语信息；校准按歌曲和来源随完整备份迁移 |
 | `.lrc` | 标准原文 LRC | 与其他软件交换；译文另导出 `*.zh-Hans.lrc` |
 | `.txt` | 原文或分语言文本 | 无时间轴内容交换 |
 | `.lfbackup.zip` | manifest + settings + 主题 + 歌曲绑定 + 歌词 + 可选本地背景 | 个人备份恢复，不包含凭证 |
@@ -927,7 +927,6 @@ M1 必须将上述格式固化为机器可校验 JSON Schema，并以 schema 作
   },
   "language": "en",
   "instrumental": false,
-  "delayMs": 0,
   "lines": [
     {
       "id": "line-001",
@@ -1029,9 +1028,9 @@ V1 不提供通用任意请求编排器。后续新增 LyricsFlow 自定义业�
 ### 18.3 仓库、资料与提交
 
 - 默认仓库名 `lyricsflow-sync`，用户可改名。仅使用当前账号拥有的个人私有仓库；不存在时 `POST /user/repos` 明确 `private=true`、`auto_init=true`。拒绝公开、归档、禁用、所有者不符或无写入权限的仓库。不改仓库可见性，不操作组织仓库。
-- 仓库目录为 `lyricsflow/manifest.json`、`data.json`、`settings.json`。复用本地备份 Schema 1.0；data 存主题原始 JSON、绑定、本地歌词和译文（含缓存歌词）、已保存歌词；settings 存显示配置和逐曲来源/评论偏好/偏移。
+- 仓库目录为 `lyricsflow/manifest.json`、`data.json`、`settings.json`。复用本地备份格式 1.0 或 1.1。data 保存主题、歌词与评论绑定、逐曲选择、歌词及标注、收藏。settings 保存显示配置、逐曲来源、评论偏好和校准。
 - 自定义背景默认不上传，用户开启后放入 settings；不上传评论缓存、网络缓存、播放历史、第三方 Key、GitHub 凭证、Client ID、服务地址、模型、付费同意或设备权限。
-- 上传前显示类别、数量、体积、背景是否包含，确认后才写远端。总展开上限 20 MB、数据库正文 16 MB / 3000 项，所有路径、格式、Schema 和图片均需校验。
+- 上传前显示类别、数量、体积、背景是否包含，确认后才写远端。总展开上限 20 MB、数据库正文上限 16 MB。备份 1.0 总计最多 3,000 项，1.1 每类最多 3,000 项。所有路径、格式、Schema 和图片均需校验。
 - 用 Git Blobs → Trees → Commit → 更新分支一次发布全部文件，`base_tree` 保留其他目录，`parents` 指向读取版本，`force=false`。下载固定 commit 的 tree/blob，避免混读半份数据。不存储临时 download_url。
 - 保存最近共同基线 SHA 及账号/仓库/分支身份。远端未接收、提交期间并发或规则阻止提交时停止，不强推；无内容变化跳过提交。发布前再检查隐私与仓库身份。
 

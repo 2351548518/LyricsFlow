@@ -58,6 +58,7 @@ data class ScreenState(
     val selectionMode: String = "auto",
     val requestedSource: Provider? = null,
     val romanizationBusy: Boolean = false,
+    val modelRevision: Int = 0,
 )
 
 class LyricsFlowApp : Application() {
@@ -85,17 +86,55 @@ class AppGraph internal constructor(
     lookup: LyricsLookup? = null,
     private val monitorPlayback: Boolean = true,
     musicHttp: MusicHttp = MusicHttp(),
+    val store: Store = Store(app),
+    val secrets: Secrets = Secrets(app),
     songMotionPost: (suspend (String, JSONObject, String) -> JSONObject)? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val store = Store(app)
-    val secrets = Secrets(app)
     val api = MusicApi(store, musicHttp)
     internal val songMotion = SongMotionRepository(
         app, store, secrets, songMotionPost ?: { url, body, key ->
             api.request(url, body, key, readTimeoutMs = 120_000)
         },
     )
+    private var motionTask: Deferred<SongMotionResult>? = null
+    private var motionWatcher: Job? = null
+
+    // AppGraph owns one current-song task. Detaching a screen must not cancel a paid request.
+    // Start only on demand; changing songs in the background never starts another one.
+    internal suspend fun currentMotion(snapshot: ScreenState, notes: SongMotionNotes) =
+        withContext(Dispatchers.Main.immediate) {
+            val track = requireNotNull(snapshot.playback.track)
+            val lyrics = requireNotNull(snapshot.lyrics)
+            val prefs = snapshot.prefs
+            val revision = snapshot.modelRevision
+            val source = lyrics.source
+            val hash = lyrics.hash
+            fun matches(current: ScreenState): Boolean =
+                current.prefs.songMotion && current.playback.track == track &&
+                    current.lyrics?.source == source && current.lyrics.hash == hash &&
+                    current.prefs.translationUrl == prefs.translationUrl && current.prefs.model == prefs.model &&
+                    current.prefs.consent == prefs.consent && current.modelRevision == revision
+
+            if (!matches(state.value) || songMotionNotes(track.key) != notes) throw CancellationException()
+            val task = motionTask ?: scope.async {
+                songMotion.load(track, lyrics, notes, prefs.translationUrl, prefs.model, prefs.consent)
+            }.also {
+                motionTask = it
+                motionWatcher = scope.launch {
+                    state.first { current -> !matches(current) }
+                    cancelMotion()
+                }
+            }
+            task.await()
+        }
+
+    internal fun cancelMotion() {
+        motionWatcher?.cancel()
+        motionWatcher = null
+        motionTask?.cancel()
+        motionTask = null
+    }
     private val songLyrics = SongLyrics(store, lookup ?: api)
     val github by lazy { GitHubSync(this) }
     internal val updates by lazy { AppUpdates(app, scope) }
@@ -112,6 +151,7 @@ class AppGraph internal constructor(
     private var lastReal = Playback()
     private var clockJob: Job? = null
     private val translationLock = Mutex()
+    private val modelSettingsLock = Mutex()
     private var annotationSaveJob: Job? = null
     val playback = com.example.lyricsflow.playback.PlaybackMonitor(app, alternativeArtwork = { track ->
         val loader = com.example.lyricsflow.playback.ArtworkLoader(app, cacheNamespace = track.key)
@@ -240,6 +280,8 @@ class AppGraph internal constructor(
     )
 
     internal fun saveSongMotionNotes(trackKey: String, notes: SongMotionNotes) {
+        if (state.value.playback.track?.key == trackKey && songMotionNotes(trackKey) != notes)
+            cancelMotion()
         motionNotes.edit().apply {
             fun save(field: String, value: String) {
                 val key = "$field:$trackKey"
@@ -250,7 +292,28 @@ class AppGraph internal constructor(
         }.apply()
     }
 
-    fun preferences(p: Preferences) {
+    internal suspend fun saveModelSettings(url: String, model: String, key: String, consent: Boolean) =
+        modelSettingsLock.withLock {
+            val base = url.trim().trimEnd('/')
+            val service = requireNotNull(modelServiceId(base)) { "请输入有效的 HTTPS API 地址" }
+            require(model.isNotBlank()) { "请输入模型名称" }
+            val old = state.value.prefs.translationUrl
+            val changed = service != modelServiceId(old)
+            require(!changed || old.isBlank() || key.isNotBlank()) { "更换服务后请重新填写 API Key" }
+            withContext(Dispatchers.IO) {
+                if (key.isNotBlank()) secrets.write(key.trim(), base)
+                else if (consent) require(secrets.read(base).isNotBlank()) { "请填写 API Key" }
+            }
+            preferences(state.value.prefs.copy(translationUrl = base, model = model.trim(), consent = consent),
+                credentialsChanged = key.isNotBlank())
+        }
+
+    internal suspend fun revokeModel() = modelSettingsLock.withLock {
+        preferences(state.value.prefs.copy(consent = false), credentialsChanged = true)
+        withContext(Dispatchers.IO) { secrets.write("") }
+    }
+
+    fun preferences(p: Preferences, credentialsChanged: Boolean = false) {
         val playbackSelectionChanged = state.value.prefs.playbackApp != p.playbackApp
         prefs
             .edit()
@@ -280,7 +343,7 @@ class AppGraph internal constructor(
             .putBoolean("autoSources", p.autoSources)
             .apply()
         api.neteaseGateway = p.gateway
-        mutable.update { it.copy(prefs = p) }
+        mutable.update { it.copy(prefs = p, modelRevision = it.modelRevision + if (credentialsChanged) 1 else 0) }
         playback.preferred = p.playbackApp
         if (playbackSelectionChanged) playback.refresh()
     }
@@ -375,12 +438,15 @@ class AppGraph internal constructor(
     fun demoPlay() {
         if (!state.value.demo) return
         val p = state.value.playback
+        val now = SystemClock.elapsedRealtime()
+        val at = p.at(now)
+        val restart = !p.playing && at >= Demo.track.duration
         mutable.update {
             it.copy(
                 playback =
                     p.copy(
-                        position = p.at(SystemClock.elapsedRealtime()),
-                        updatedAt = SystemClock.elapsedRealtime(),
+                        position = if (restart) 0 else at,
+                        updatedAt = now,
                         playing = !p.playing,
                     )
             )
@@ -444,6 +510,7 @@ class AppGraph internal constructor(
                 playback = Playback(t, "本地歌词库"),
                 lyrics = l,
                 source = l.source,
+                delay = offset(t, l.source),
             )
         }
         reloadSaved(t)
@@ -705,20 +772,15 @@ class AppGraph internal constructor(
 
     fun installLyrics(track: Track?, lyrics: Lyrics) {
         val t = track ?: state.value.playback.track ?: Track("导入的歌词")
-        if (
-            state.value.playback.track == null ||
-                (track != null && track.key != state.value.playback.track?.key)
-        )
-            mutable.update {
-                it.copy(demo = false, browsing = true, playback = Playback(t, "本地导入"))
-            }
+        val switching = t.key != state.value.playback.track?.key
         val token = ++generation
         loadJob?.cancel()
         pendingLyrics = null
+        mutable.update { it.copy(busy = true) }
         val local = lyrics.copy(source = Provider.LOCAL)
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val saved = withContext(Dispatchers.IO) {
                     store.restore(
                         listOf(
                             Triple("lyrics", "${t.key}:LOCAL", lyricsJson(local).toString()),
@@ -731,12 +793,18 @@ class AppGraph internal constructor(
                     ) {
                         token == generation
                     }
+                    store.get("saved", t.key) != null
                 }
                 if (token == generation) {
                     prefs.edit().putString("source:${t.key}", "LOCAL").apply()
                     mutable.update {
                         it.copy(
+                            demo = !switching && it.demo,
+                            browsing = switching || it.browsing,
+                            playback = if (switching) Playback(t, "本地导入") else it.playback,
                             lyrics = local,
+                            delay = offset(t, Provider.LOCAL),
+                            saved = saved,
                             binding = null,
                             source = Provider.LOCAL,
                             busy = false,
@@ -751,7 +819,10 @@ class AppGraph internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (token == generation) message("导入未完成：${e.message}")
+                if (token == generation) {
+                    mutable.update { it.copy(busy = false) }
+                    message("导入未完成：${e.message}")
+                }
             }
         }
     }
@@ -900,7 +971,7 @@ class AppGraph internal constructor(
             if (current.playback.track?.key != s.playback.track?.key ||
                 current.lyrics?.source != captured.source || current.lyrics?.hash != captured.hash ||
                 !current.prefs.consent || current.prefs.translationUrl != p.translationUrl ||
-                current.prefs.model != p.model)
+                current.prefs.model != p.model || current.modelRevision != s.modelRevision)
                 throw CancellationException("歌曲、歌词或模型配置已切换")
             return current.lyrics!!
         }
@@ -913,7 +984,7 @@ class AppGraph internal constructor(
         }
         if (batch.isNotEmpty()) {
             require(modelApiUri(p.translationUrl) != null && p.model.isNotBlank()) { setupNeeded }
-            val key = withContext(Dispatchers.IO) { secrets.read() }
+            val key = withContext(Dispatchers.IO) { secrets.read(p.translationUrl) }
             require(key.isNotBlank()) { setupNeeded }
             currentLyrics()
             val day =

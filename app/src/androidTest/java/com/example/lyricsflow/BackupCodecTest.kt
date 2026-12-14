@@ -6,10 +6,76 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancel
 import org.junit.Assert.*
 import org.junit.Test
 
 class BackupCodecTest {
+    @Test fun upgradeSeparatesMotionAndCountersFollowReplacementClearAndRollback() {
+        val app = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "cache-test-${java.util.UUID.randomUUID()}.db"
+        val oldPlan = """{"format":"lyricsflow.song-motion","version":2}"""
+        try {
+            app.openOrCreateDatabase(name, 0, null).use { db ->
+                db.execSQL("CREATE TABLE entries(kind TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(kind,id))")
+                db.execSQL("INSERT INTO entries VALUES('cache','plan',?,1)", arrayOf(oldPlan))
+                db.execSQL("INSERT INTO entries VALUES('cache','http','abc',1)")
+                db.execSQL("INSERT INTO entries VALUES('saved','song','keep me',1)")
+                db.version = 1
+            }
+            Store(app, name).use { store ->
+                assertEquals(3L, store.cacheBytes("cache"))
+                assertEquals(oldPlan.toByteArray().size.toLong(), store.cacheBytes("motion"))
+                store.put("cache", "http", "歌词")
+                assertEquals(6L, store.cacheBytes("cache"))
+                var attempts = 0
+                assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+                    store.restore(listOf(Triple("cache", "http", "rollback"))) { ++attempts == 1 }
+                }
+                assertEquals(6L, store.cacheBytes("cache"))
+                store.clearCache()
+                assertEquals(0L, store.cacheBytes("cache"))
+                assertEquals(oldPlan, store.get("motion", "plan"))
+                store.clearCache("motion")
+                assertEquals(0L, store.cacheBytes("motion"))
+                assertEquals("keep me", store.get("saved", "song"))
+            }
+        } finally { app.deleteDatabase(name) }
+    }
+
+    @Test fun autoMatchesCanRoundTripPastThreeThousandRowsWithoutDroppingAnnotations() {
+        val app = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            .targetContext.applicationContext as LyricsFlowApp
+        val name = "backup-test-${java.util.UUID.randomUUID()}.db"
+        val graph = AppGraph(app, monitorPlayback = false, store = Store(app, name))
+        try {
+            val lyrics = lyricsJson(Lyrics(listOf(Line(0, 1000, "光", "光芒", "hikari")), Provider.QQ)).toString()
+            val rows = (1..1001).flatMap { i ->
+                val t = Track("Auto $i")
+                val record = t.copy(provider = Provider.QQ, sourceId = i.toString())
+                listOf(
+                    Triple("lyrics", "${t.key}:QQ", lyrics),
+                    Triple("binding", "${t.key}:QQ", trackJson(record).toString()),
+                    Triple("selection", t.key, SongSelection(t, Provider.QQ, record, "auto").json().toString()),
+                )
+            }
+            graph.store.restore(rows)
+            val files = Transfer.backupFiles(graph, false)
+            assertEquals(rows.toSet(), SnapshotFiles.validate(files).first.toSet())
+            val restored = Transfer.validateBackup(SnapshotFiles.zip(files))
+            graph.store.remove("lyrics", rows.first().second)
+            graph.store.restore(restored.first)
+            assertEquals(lyrics, graph.store.get("lyrics", rows.first().second))
+            assertEquals(1001, graph.store.all("selection").size)
+            val legacy = files + ("manifest.json" to this.files().getValue("manifest.json"))
+            assertThrows(IllegalArgumentException::class.java) { SnapshotFiles.validate(legacy) }
+        } finally {
+            graph.scope.cancel()
+            graph.store.close()
+            app.deleteDatabase(name)
+        }
+    }
+
     private fun files() = linkedMapOf(
         "manifest.json" to """{"format":"lyricsflow.backup","schemaVersion":"1.0"}""".toByteArray(),
         "data.json" to "[]".toByteArray(),

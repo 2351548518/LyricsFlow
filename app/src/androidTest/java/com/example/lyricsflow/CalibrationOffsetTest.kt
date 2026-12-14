@@ -13,6 +13,52 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class CalibrationOffsetTest {
+    @Test fun localImportAndLibraryUseOnlyTheSelectedRecordingCalibration() {
+        val f = ChoiceFixture()
+        val a = f.song()
+        val b = f.song()
+        val lyrics = Lyrics(listOf(Line(0, 2_000, "first line")), Provider.LOCAL)
+        val g = f.graph
+        try {
+            f.main {
+                g.browseLocal(a, lyrics)
+                g.setLyricOffset(900)
+                g.installLyrics(b, lyrics)
+            }
+            f.waitFor()
+            assertEquals(b, g.state.value.playback.track)
+            assertEquals(0L, g.state.value.delay)
+            f.main {
+                g.setLyricOffset(500)
+                g.browseLocal(b, lyrics.copy(source = Provider.QQ))
+                assertEquals(0L, g.state.value.delay)
+                g.browseLocal(b, lyrics)
+                assertEquals(500L, g.state.value.delay)
+                g.browseLocal(a, lyrics)
+                assertEquals(900L, g.state.value.delay)
+            }
+        } finally { f.clean() }
+    }
+
+    @Test fun replayFromEndRestartsWithoutResettingOrdinaryPause() {
+        val f = ChoiceFixture()
+        try {
+            f.main {
+                val g = f.graph
+                g.preview()
+                g.demoSeek(12_000)
+                g.demoPlay()
+                assertEquals(12_000L, g.state.value.playback.position)
+                g.demoSeek(Demo.track.duration)
+                g.demoPlay()
+                assertFalse(g.state.value.playback.playing)
+                g.demoPlay()
+                assertEquals(0L, g.state.value.playback.position)
+                assertTrue(g.state.value.playback.playing)
+            }
+        } finally { f.clean() }
+    }
+
     @Test
     fun oneTimeRepairPreservesOtherOffsetsAndFutureManual300() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

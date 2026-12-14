@@ -1,10 +1,12 @@
 package com.example.lyricsflow
 
 import android.os.Bundle
+import androidx.activity.compose.setContent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.lyricsflow.core.*
 import com.example.lyricsflow.data.*
+import com.example.lyricsflow.ui.FlowApp
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -37,9 +39,9 @@ class DeepSeekTranslationIntegrationTest {
         require(java.net.URI(url).host == "api.deepseek.com")
         val model = config.getString("model")
         val key = config.getString("key")
-        val graph = (context.applicationContext as LyricsFlowApp).graph
+        val app = context.applicationContext as LyricsFlowApp
+        val graph = AppGraph(app, monitorPlayback = false, secrets = Secrets(app, "qa-translation"))
         val originalPreferences = graph.state.value.prefs
-        val originalKey = graph.secrets.read()
         val token = UUID.randomUUID().toString()
         val manual = Track("DeepSeek manual QA $token", "LyricsFlow", duration = 18000)
         val automatic = Track("DeepSeek 自动翻译验证", "LyricsFlow · 自有测试文本 $token", duration = 6000)
@@ -67,7 +69,7 @@ class DeepSeekTranslationIntegrationTest {
                 @Suppress("UNREACHABLE_CODE") error("Unreachable")
             }
         try {
-            graph.secrets.write(key)
+            graph.secrets.write(key, url)
             val sample =
                 Lyrics(
                     listOf(
@@ -128,6 +130,7 @@ class DeepSeekTranslationIntegrationTest {
             }
             assertFalse("Credentials must not enter backup", leaked)
             scenario = ActivityScenario.launch(MainActivity::class.java)
+            scenario.onActivity { it.setContent { FlowApp(graph) } }
             instrumentation.sendStatus(
                 2,
                 Bundle().apply {
@@ -141,14 +144,15 @@ class DeepSeekTranslationIntegrationTest {
                 delay(20000)
         } finally {
             instrumentation.runOnMainSync { graph.preferences(originalPreferences) }
-            graph.secrets.write(originalKey)
+            graph.scope.cancel()
+            graph.secrets.write("")
             withContext(Dispatchers.IO) {
                 graph.store.remove("lyrics", manual.key + ":LOCAL")
                 graph.store.remove("lyrics", automatic.key + ":LOCAL")
             }
             scenario?.close()
             configFile.delete()
-            assertTrue("Original credential restored", graph.secrets.read() == originalKey)
+            assertTrue("Test credential cleared", graph.secrets.read().isEmpty())
         }
     }
 }

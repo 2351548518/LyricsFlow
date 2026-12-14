@@ -17,7 +17,15 @@ class ApiFailure(message: String, val httpStatus: Int? = null, cause: Throwable?
 internal fun modelApiUri(baseUrl: String): URI? =
     runCatching { URI(baseUrl) }.getOrNull()?.takeIf {
         it.scheme == "https" && !it.host.isNullOrBlank() &&
-            it.userInfo == null && it.query == null && it.fragment == null
+            it.userInfo == null && it.query == null && it.fragment == null &&
+            (it.port == -1 || it.port in 1..65535)
+    }
+
+// Gateways can serve different accounts under different path prefixes.
+internal fun modelServiceId(url: String): String? =
+    modelApiUri(url.trim())?.let {
+        val port = if (it.port == -1) 443 else it.port
+        "${it.host.lowercase()}:$port${it.rawPath.orEmpty().trimEnd('/')}"
     }
 
 class MusicApi internal constructor(private val store: Store, private val http: MusicHttp) : LyricsLookup {
