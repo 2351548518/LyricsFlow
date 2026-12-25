@@ -10,6 +10,13 @@ import org.xml.sax.InputSource
  */
 object LyricParser {
     private val stamp = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+    private val offsetPattern = Regex("\\[offset:([+-]?\\d+)]", RegexOption.IGNORE_CASE)
+    private val inlineWordPattern = Regex("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>([^<]*)")
+    private val timedHeadPattern = Regex("^\\[(\\d+),(\\d+)]")
+    private val yrcWordPattern = Regex("\\((\\d+),(\\d+),\\d+\\)([^<(]*)")
+    private val qrcDetectPattern = Regex("(?m)^\\[\\d+,\\d+][^(\\r\\n]+\\(\\d+,\\d+\\)")
+    private val yrcDetectPattern = Regex("(?m)^\\[\\d+,\\d+]\\(")
+    private val qrcWordPattern = Regex("([^()]+)\\((\\d+),(\\d+)\\)")
 
     internal fun safeXml(raw: String): org.w3c.dom.Document {
         require(
@@ -71,7 +78,7 @@ object LyricParser {
     fun lrc(raw: String, duration: Long = 0): List<Line> {
         require(raw.length <= 2_000_000) { "歌词超过 2 MB" }
         val offset =
-            Regex("\\[offset:([+-]?\\d+)]", RegexOption.IGNORE_CASE)
+            offsetPattern
                 .find(raw)
                 ?.groupValues
                 ?.get(1)
@@ -81,8 +88,7 @@ object LyricParser {
             val matches = stamp.findAll(row).toList()
             val text = row.replace(stamp, "").trim()
             for (m in matches) {
-                val inline =
-                    Regex("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>([^<]*)").findAll(text).toList()
+                val inline = inlineWordPattern.findAll(text).toList()
                 val words = mutableListOf<Word>()
                 for (i in inline.indices) {
                     val w = inline[i]
@@ -127,11 +133,8 @@ object LyricParser {
     fun yrc(raw: String, duration: Long = 0): List<Line> =
         raw.lineSequence()
             .mapNotNull { row ->
-                val head = Regex("^\\[(\\d+),(\\d+)]").find(row) ?: return@mapNotNull null
-                val matches =
-                    Regex("\\((\\d+),(\\d+),\\d+\\)([^<(]*)")
-                        .findAll(row.substring(head.value.length))
-                        .toList()
+                val head = timedHeadPattern.find(row) ?: return@mapNotNull null
+                val matches = yrcWordPattern.findAll(row.substring(head.value.length)).toList()
                 val words = matches.map { m ->
                     val s = m.groupValues[1].toLong()
                     Word(m.groupValues[3], s, s + m.groupValues[2].toLong())
@@ -167,13 +170,6 @@ object LyricParser {
     }
 
     fun ttml(raw: String): List<Line> {
-        require(
-            raw.length <= 2_000_000 &&
-                !raw.contains("<!DOCTYPE", true) &&
-                !raw.contains("<!ENTITY", true)
-        ) {
-            "不允许 XML 实体或 DTD"
-        }
         val doc = safeXml(raw)
         val nodes = doc.getElementsByTagNameNS("*", "p")
         fun time(s: String): Long? =
@@ -218,34 +214,34 @@ object LyricParser {
 
     fun parse(raw: String, duration: Long = 0): List<Line> =
         when {
-            raw.contains("LyricContent=") ||
-                Regex("(?m)^\\[\\d+,\\d+][^(\\r\\n]+\\(\\d+,\\d+\\)").containsMatchIn(raw) ->
-                qrc(raw)
+            raw.contains("LyricContent=") || qrcDetectPattern.containsMatchIn(raw) -> qrc(raw)
             raw.trimStart().startsWith("<") -> ttml(raw)
-            Regex("(?m)^\\[\\d+,\\d+]\\(").containsMatchIn(raw) -> yrc(raw, duration)
+            yrcDetectPattern.containsMatchIn(raw) -> yrc(raw, duration)
             else -> lrc(raw, duration)
         }
 
     fun qrc(raw: String): List<Line> {
-        require(
-            raw.length <= 2_000_000 &&
-                !raw.contains("<!DOCTYPE", true) &&
-                !raw.contains("<!ENTITY", true)
-        ) {
-            "QRC XML 不安全或过大"
-        }
         val content =
             if (raw.trimStart().startsWith("<")) {
                 val d = safeXml(raw)
                 val nodes = d.getElementsByTagName("Lyric_1")
                 require(nodes.length > 0) { "QRC 缺少 Lyric_1" }
                 (nodes.item(0) as Element).getAttribute("LyricContent")
-            } else raw
+            } else {
+                require(
+                    raw.length <= 2_000_000 &&
+                        !raw.contains("<!DOCTYPE", true) &&
+                        !raw.contains("<!ENTITY", true)
+                ) {
+                    "QRC XML 不安全或过大"
+                }
+                raw
+            }
         val rows = mutableListOf<Line>()
         for (row in content.lineSequence()) {
-            val head = Regex("^\\[(\\d+),(\\d+)]").find(row) ?: continue
+            val head = timedHeadPattern.find(row) ?: continue
             val words =
-                Regex("([^()]+)\\((\\d+),(\\d+)\\)")
+                qrcWordPattern
                     .findAll(row.substring(head.value.length))
                     .map { m ->
                         val start = m.groupValues[2].toLong()

@@ -6,10 +6,10 @@
 
 为 Spotify 等本机音乐 App 带来同步歌词、中文翻译与音乐评论。
 
-[![Release](https://img.shields.io/github/v/release/2351548518/LyricsFlow?style=flat-square&color=3273f4&cacheSeconds=300&v=1.1.1)](https://github.com/2351548518/LyricsFlow/releases/latest)
+[![Release](https://img.shields.io/github/v/release/2351548518/LyricsFlow?style=flat-square&color=3273f4&cacheSeconds=300&v=1.1.2)](https://github.com/2351548518/LyricsFlow/releases/latest)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3273f4?style=flat-square)
 ![UI](https://img.shields.io/badge/UI-Jetpack_Compose-607d8b?style=flat-square)
-[![Downloads](https://img.shields.io/github/downloads/2351548518/LyricsFlow/total?style=flat-square&color=3273f4&cacheSeconds=300&v=1.1.1)](https://github.com/2351548518/LyricsFlow/releases)
+[![Downloads](https://img.shields.io/github/downloads/2351548518/LyricsFlow/total?style=flat-square&color=3273f4&cacheSeconds=300&v=1.1.2)](https://github.com/2351548518/LyricsFlow/releases)
 
 [下载正式版](https://github.com/2351548518/LyricsFlow/releases/latest) · [快速开始](#快速开始) · [界面预览](#界面预览) · [反馈问题](https://github.com/2351548518/LyricsFlow/issues)
 
@@ -128,6 +128,7 @@ android build :app:assembleDebug -- :app:assembleDebugAndroidTest :app:testDebug
 | [歌词动效格式](docs/Song-Motion-Format.md) | 整曲分析、样式继承与入场动作的组合规则 |
 | [v1.1.0 发行说明](docs/releases/v1.1.0.md) | 歌曲专属歌词动效、彩色歌词可读性与统一 AI 模型配置 |
 | [品牌资源](docs/branding/README.md) | SVG Logo、PNG 与 Android 图标 |
+| [v1.1.2 发行说明](docs/releases/v1.1.2.md) | 渲染、缓存、网络取消与代码结构优化 |
 | [v1.1.1 发行说明](docs/releases/v1.1.1.md) | 繁体歌名检索、横屏阅读、缓存管理和大备份兼容性 |
 | [v1.0.9 发行说明](docs/releases/v1.0.9.md) | 首页工具栏同排、设置布局统一、歌曲匹配与评论交互修复 |
 | [v1.0.8 发行说明](docs/releases/v1.0.8.md) | 紧凑悬浮歌词、设置界面精简与「我的」页面排序 |

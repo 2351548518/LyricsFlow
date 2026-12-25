@@ -42,6 +42,7 @@ suspend fun restoreBackup(
             reduced = o.optBoolean("reduced", false),
             autoSources = o.optBoolean("autoSources", p.autoSources),
             overlaySize = number("overlaySize", 22f, 12f, 48f),
+            overlaySizeExplicit = o.has("overlaySize"),
             overlayAlpha = number("overlayAlpha", .85f, 0f, 1f),
             overlayTranslation = o.optBoolean("overlayTranslation", true),
             overlayColor = OverlayColors.normalize(o.optString("overlayColor", "")).orEmpty(),

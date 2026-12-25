@@ -402,8 +402,8 @@ class LyricsOverlayService : Service() {
                 val color = lyricColor
                 setTextColor(color)
                 textSize =
-                    if (s.prefs.overlaySize == 22f) theme?.original?.size ?: 22f
-                    else s.prefs.overlaySize
+                    if (s.prefs.overlaySizeExplicit) s.prefs.overlaySize
+                    else theme?.original?.size ?: s.prefs.overlaySize
                 typeface =
                     android.graphics.Typeface.create(
                         theme?.font ?: "sans-serif",

@@ -34,6 +34,7 @@ data class Preferences(
     val translationSize: Float = 18f,
     val romanizationSize: Float = 13f,
     val songMotion: Boolean = false,
+    val overlaySizeExplicit: Boolean = false,
 )
 
 data class ScreenState(
@@ -272,7 +273,11 @@ class AppGraph internal constructor(
                 .takeIf { it.isFinite() }?.coerceIn(8f, 48f) ?: 18f,
             prefs.getFloat("romanizationSize", 13f).takeIf { it.isFinite() }?.coerceIn(8f, 40f) ?: 13f,
             prefs.getBoolean("songMotion", false),
+            if (prefs.contains("overlaySizeExplicit")) prefs.getBoolean("overlaySizeExplicit", false)
+            else prefs.contains("overlaySize") && prefs.getFloat("overlaySize", 22f) != 22f,
         )
+
+    internal fun hasModelKey(url: String): Boolean = secrets.read(url).isNotBlank()
 
     internal fun songMotionNotes(trackKey: String) = SongMotionNotes(
         motionNotes.getString("genre:$trackKey", "").orEmpty(),
@@ -328,6 +333,7 @@ class AppGraph internal constructor(
             .putInt("palette", p.palette)
             .putBoolean("reduced", p.reduced)
             .putFloat("overlaySize", p.overlaySize)
+            .putBoolean("overlaySizeExplicit", p.overlaySizeExplicit)
             .putFloat("overlayAlpha", p.overlayAlpha)
             .putBoolean("overlayTranslation", p.overlayTranslation)
             .putString("overlayColor", p.overlayColor)
@@ -621,7 +627,7 @@ class AppGraph internal constructor(
                         )
                     }
                 val result =
-                    withTimeout(40000) {
+                    withTimeout(56000) {
                         if (target == Provider.LOCAL) {
                             val local = lookup(target)
                             LyricsResolution(

@@ -65,7 +65,7 @@ class MusicApi internal constructor(private val store: Store, private val http: 
         withContext(Dispatchers.IO) {
             val address = URL(url)
             require(address.protocol == "https") { "服务地址必须使用 HTTPS" }
-            val host = address.host
+            val host = address.host.lowercase(java.util.Locale.ROOT)
             val cacheId = digest(url + (body?.toString().orEmpty()))
             // A rate limit only blocks new network requests, not a usable local response.
             if (bearer == null && !refresh)
@@ -377,7 +377,10 @@ class MusicApi internal constructor(private val store: Store, private val http: 
     suspend fun resolveNet(id: String): Track {
         require(Regex("[0-9]{1,20}").matches(id)) { "请输入网易云歌曲数字 ID" }
         val r = request("https://music.163.com/api/song/detail/?id=$id&ids=%5B$id%5D")
-        val s = r.getJSONArray("songs").getJSONObject(0)
+        val songs = r.optJSONArray("songs")
+        if (songs == null || songs.length() == 0)
+            throw ApiFailure("未找到该网易云歌曲 ID，请检查后重试")
+        val s = songs.getJSONObject(0)
         val a = s.optJSONArray("artists") ?: JSONArray()
         return Track(
             s.getString("name"),

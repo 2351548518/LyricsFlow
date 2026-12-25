@@ -43,6 +43,25 @@ class ImportSecurityTest {
                 .toString()
         StyleCodec.parse(source)
         assertEquals(.5f, ThemeSpec.from(source).motion(500, 2000).opacity, .001f)
+        // Secondary lyric roles allow 8 sp to match the UI sliders, while original stays >= 10 sp.
+        StyleCodec.parse(
+            JSONObject(StyleCodec.preset())
+                .put(
+                    "text",
+                    JSONObject()
+                        .put("original", JSONObject().put("textSizeSp", 10))
+                        .put("translation", JSONObject().put("textSizeSp", 8))
+                        .put("romanization", JSONObject().put("textSizeSp", 8)),
+                )
+                .toString()
+        )
+        assertThrows(Exception::class.java) {
+            StyleCodec.parse(
+                JSONObject(StyleCodec.preset())
+                    .put("text", JSONObject().put("original", JSONObject().put("textSizeSp", 9)))
+                    .toString()
+            )
+        }
     }
 
     @Test

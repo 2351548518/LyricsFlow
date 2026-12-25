@@ -69,28 +69,25 @@ internal class ReleaseDownloads(
     // Shared mobile/VPN exit IPs often exhaust GitHub's anonymous API quota. The
     // official latest redirect and release checksum file do not use that quota.
     private suspend fun websiteLatest(): UpdateRelease = withTimeout(45_000) {
-        withContext(Dispatchers.IO) {
-            val latest = open(URL("https://github.com/$UPDATE_REPOSITORY/releases/latest"))
-            val tag = try {
-                configure(latest, "HEAD")
-                check(latest.responseCode in listOf(301, 302, 307, 308)) { "暂时无法获取最新正式版，请稍后重试" }
-                val location = URL(latest.url, latest.getHeaderField("Location") ?: error("版本地址无效"))
-                val prefix = "https://github.com/$UPDATE_REPOSITORY/releases/tag/"
-                val raw = location.toString()
-                check(raw.startsWith(prefix)) { "版本地址不属于官方发布仓库" }
-                raw.removePrefix(prefix).also { check(ReleaseVersion.parse(it) != null) { "无法识别正式版本号" } }
-            } finally { latest.disconnect() }
-            val name = "LyricsFlow-v${tag.removePrefix("v")}.apk"
-            val root = "https://github.com/$UPDATE_REPOSITORY/releases/download/$tag/"
-            val checksum = String(assetInfo(root + "SHA256SUMS.txt", false).second, Charsets.UTF_8)
-                .lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
-                .singleOrNull { it.size == 2 && it[1].removePrefix("*") == name }
-                ?.first()?.lowercase()
-            check(checksum != null && Regex("[0-9a-f]{64}").matches(checksum)) { "正式版缺少有效的校验文件，请稍后重试" }
-            val size = assetInfo(root + name, true).first
-            check(size in 1..MAX_UPDATE_BYTES) { "无法读取安装包大小，请稍后重试" }
-            UpdateRelease(tag.removePrefix("v"), root + name, size, checksum)
+        val tag = CancellableHttp.execute(45_000, URL("https://github.com/$UPDATE_REPOSITORY/releases/latest"), open) { latest, _ ->
+            configure(latest, "HEAD")
+            check(latest.responseCode in listOf(301, 302, 307, 308)) { "暂时无法获取最新正式版，请稍后重试" }
+            val location = URL(latest.url, latest.getHeaderField("Location") ?: error("版本地址无效"))
+            val prefix = "https://github.com/$UPDATE_REPOSITORY/releases/tag/"
+            val raw = location.toString()
+            check(raw.startsWith(prefix)) { "版本地址不属于官方发布仓库" }
+            raw.removePrefix(prefix).also { check(ReleaseVersion.parse(it) != null) { "无法识别正式版本号" } }
         }
+        val name = "LyricsFlow-v${tag.removePrefix("v")}.apk"
+        val root = "https://github.com/$UPDATE_REPOSITORY/releases/download/$tag/"
+        val checksum = String(assetInfo(root + "SHA256SUMS.txt", false).second, Charsets.UTF_8)
+            .lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
+            .singleOrNull { it.size == 2 && it[1].removePrefix("*") == name }
+            ?.first()?.lowercase()
+        check(checksum != null && Regex("[0-9a-f]{64}").matches(checksum)) { "正式版缺少有效的校验文件，请稍后重试" }
+        val size = assetInfo(root + name, true).first
+        check(size in 1..MAX_UPDATE_BYTES) { "无法读取安装包大小，请稍后重试" }
+        UpdateRelease(tag.removePrefix("v"), root + name, size, checksum)
     }
 
     private fun configure(connection: HttpURLConnection, method: String) {
@@ -107,37 +104,37 @@ internal class ReleaseDownloads(
         for (hop in 0..5) {
             currentCoroutineContext().ensureActive()
             checkAssetUrl(url)
-            val connection = open(url)
-            try {
+            val result = CancellableHttp.execute(45_000, url, open) { connection, _ ->
                 configure(connection, if (head) "HEAD" else "GET")
                 val status = connection.responseCode
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     check(hop < 5) { "下载重定向次数过多" }
-                    url = URL(url, connection.getHeaderField("Location") ?: error("下载地址无效"))
-                    continue
+                    URL(url, connection.getHeaderField("Location") ?: error("下载地址无效")) to null
+                } else {
+                    check(status == 200) { "无法获取正式版文件（HTTP $status），请稍后重试" }
+                    val bytes = if (head) byteArrayOf() else connection.inputStream.use { it.readBytesLimited(32_000) }
+                    null to (connection.contentLengthLong to bytes)
                 }
-                check(status == 200) { "无法获取正式版文件（HTTP $status），请稍后重试" }
-                return connection.contentLengthLong to if (head) byteArrayOf() else connection.inputStream.use { it.readBytesLimited(32_000) }
-            } finally { connection.disconnect() }
+            }
+            if (result.first != null) url = result.first!!
+            else return result.second!!
         }
         error("未取得正式版文件")
     }
 
     suspend fun download(release: UpdateRelease, destination: File, progress: (Long) -> Unit) =
         withTimeout(300_000) {
-            withContext(Dispatchers.IO) {
-                val job = currentCoroutineContext()
-                // The asset API can redirect straight to the CDN, avoiding a separate
-                // connection to github.com on networks where only the API is reachable.
-                var url = URL(if (release.assetId > 0) "https://api.github.com/repos/$UPDATE_REPOSITORY/releases/assets/${release.assetId}" else release.url)
-                var fallback = release.url.takeIf { release.assetId > 0 }
-                var completed = false
-                try {
-                    for (hop in 0..5) {
-                        job.ensureActive()
-                        checkAssetUrl(url)
-                        val connection = open(url)
-                        try {
+            // The asset API can redirect straight to the CDN, avoiding a separate
+            // connection to github.com on networks where only the API is reachable.
+            var url = URL(if (release.assetId > 0) "https://api.github.com/repos/$UPDATE_REPOSITORY/releases/assets/${release.assetId}" else release.url)
+            var fallback = release.url.takeIf { release.assetId > 0 }
+            var completed = false
+            try {
+                for (hop in 0..5) {
+                    currentCoroutineContext().ensureActive()
+                    checkAssetUrl(url)
+                    val redirect = try {
+                        CancellableHttp.execute(300_000, url, open) { connection, checkActive ->
                             connection.instanceFollowRedirects = false
                             connection.connectTimeout = 10_000
                             connection.readTimeout = 15_000
@@ -146,15 +143,14 @@ internal class ReleaseDownloads(
                             connection.setRequestProperty("Accept", "application/octet-stream")
                             val status = connection.responseCode
                             if (status !in 200..399 && fallback != null) {
-                                url = URL(fallback)
+                                val next = URL(fallback)
                                 fallback = null
-                                continue
+                                return@execute next
                             }
                             if (status in listOf(301, 302, 303, 307, 308)) {
                                 check(hop < 5) { "下载重定向次数过多" }
                                 val location = connection.getHeaderField("Location") ?: error("下载地址无效")
-                                url = URL(url, location)
-                                continue
+                                return@execute URL(url, location)
                             }
                             check(status == 200) { "安装包下载失败（HTTP $status），请稍后重试" }
                             val length = connection.contentLengthLong
@@ -166,7 +162,7 @@ internal class ReleaseDownloads(
                                     val buffer = ByteArray(32 * 1024)
                                     var notified = -1L
                                     while (true) {
-                                        job.ensureActive()
+                                        checkActive()
                                         val size = input.read(buffer)
                                         if (size < 0) break
                                         count += size
@@ -186,21 +182,24 @@ internal class ReleaseDownloads(
                             check(count == release.bytes && hash.digest().hex() == release.sha256) {
                                 "安装包校验失败，请重新下载"
                             }
-                            job.ensureActive()
-                            completed = true
-                            return@withContext
-                        } catch (e: IOException) {
-                            if (fallback == null) throw e
-                            url = URL(fallback)
-                            fallback = null
-                        } finally {
-                            connection.disconnect()
+                            null
                         }
+                    } catch (e: IOException) {
+                        val next = fallback ?: throw e
+                        fallback = null
+                        URL(next)
                     }
-                    error("未取得安装包")
-                } finally {
-                    if (!completed) destination.delete()
+                    if (redirect != null) {
+                        url = redirect
+                        continue
+                    }
+                    currentCoroutineContext().ensureActive()
+                    completed = true
+                    return@withTimeout
                 }
+                error("未取得安装包")
+            } finally {
+                if (!completed) destination.delete()
             }
         }
 }

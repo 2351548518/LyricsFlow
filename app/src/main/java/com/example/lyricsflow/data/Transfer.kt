@@ -39,7 +39,7 @@ object StyleCodec {
         val original = text?.optJSONObject("original")
         val size = original?.optDouble("textSizeSp", 30.0)?.toFloat() ?: 30f
         require(size in 10f..96f)
-        fun validate(node: Any?, key: String = "") {
+        fun validate(node: Any?, key: String = "", parentKey: String = "") {
             if (node is JSONObject) {
                 val keys = node.keys()
                 while (keys.hasNext()) {
@@ -50,18 +50,21 @@ object StyleCodec {
                     ) {
                         "主题不能包含可执行代码或远程资源"
                     }
-                    validate(node.get(k), k)
+                    validate(node.get(k), k, key)
                 }
             }
             if (node is JSONArray) {
                 require(node.length() <= 64)
-                for (i in 0 until node.length()) validate(node.get(i), key)
+                for (i in 0 until node.length()) validate(node.get(i), key, parentKey)
             }
             if (node is Number) {
                 val d = node.toDouble()
                 require(d.isFinite())
                 when (key) {
-                    "textSizeSp" -> require(d in 10.0..96.0)
+                    "textSizeSp" ->
+                        if (parentKey == "translation" || parentKey == "romanization")
+                            require(d in 8.0..96.0)
+                        else require(d in 10.0..96.0)
                     "weight" -> require(d in 100.0..900.0)
                     "paddingDp",
                     "lineGapDp" -> require(d in 0.0..96.0)
@@ -186,6 +189,27 @@ object Transfer {
     private const val MAX_BODY_BYTES = 16_000_000
 
     // Playback calibration belongs to the local track/source, not the lyric timestamps.
+    /** Exact UTF-8 byte count without allocating a temporary ByteArray. */
+    internal fun utf8ByteLength(text: String): Long {
+        var bytes = 0L
+        var i = 0
+        val length = text.length
+        while (i < length) {
+            val ch = text[i]
+            when {
+                ch.code < 0x80 -> bytes += 1
+                ch.code < 0x800 -> bytes += 2
+                ch.isHighSurrogate() && i + 1 < length && text[i + 1].isLowSurrogate() -> {
+                    bytes += 4
+                    i++
+                }
+                else -> bytes += 3
+            }
+            i++
+        }
+        return bytes
+    }
+
     fun lyricPackage(t: Track, l: Lyrics) =
         lyricsJson(l)
             .put("format", "lyricsflow.lyrics")
@@ -201,7 +225,7 @@ object Transfer {
             .toString(2)
 
     fun importLyrics(raw: String, duration: Long): Pair<Track?, Lyrics> {
-        require(raw.toByteArray().size <= 2_000_000) { "歌词超过 2 MB" }
+        require(utf8ByteLength(raw) <= 2_000_000) { "歌词超过 2 MB" }
         if (!raw.trimStart().startsWith("{"))
             return null to Lyrics(LyricParser.parse(raw, duration), Provider.LOCAL)
         val o = jsonObject(raw)
@@ -255,7 +279,7 @@ object Transfer {
                 var entries = 0
                 graph.store.visit(kind) { id, body ->
                     require(++entries <= MAX_PER_KIND) { "单类资料超过 3000 项，无法生成完整备份" }
-                    size += body.toByteArray().size
+                    size += utf8ByteLength(body)
                     require(size <= MAX_BODY_BYTES) { "资料超过 16 MB，无法生成完整备份" }
                     if (count++ > 0) data.write(','.code)
                     val record = JSONObject().put("kind", kind).put("id", id).put("body", body)
@@ -334,7 +358,7 @@ object Transfer {
                 val count = counts.getOrDefault(k, 0) + 1
                 require(count <= MAX_PER_KIND) { "单类资料超过 3000 项" }
                 counts[k] = count
-                bodyBytes += b.toByteArray().size
+                bodyBytes += utf8ByteLength(b)
                 require(bodyBytes <= MAX_BODY_BYTES) { "资料超过 16 MB" }
                 when (k) {
                     "selection" -> SongSelection.read(id, jsonObject(b))

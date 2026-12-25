@@ -40,12 +40,12 @@ try {
     $testClasses += ',com.example.lyricsflow.AnnotationAuditTest'
     $testClasses += ',com.example.lyricsflow.BackupCodecTest'
     $testClasses += ',com.example.lyricsflow.SongMotionProtocolTest,com.example.lyricsflow.SongMotionUiTest'
-    $expectedCount = 163
+    $expectedCount = 164
     if ($IncludeNetwork) {
         $testClasses += ',com.example.lyricsflow.ProviderIntegrationTest,com.example.lyricsflow.QqDiscoveryTest,com.example.lyricsflow.SearchUiTest,com.example.lyricsflow.AutomaticMatchingTest'
         $testClasses += ',com.example.lyricsflow.LrcLibLiveTest'
         $testClasses += ',com.example.lyricsflow.AmllLiveTest'
-        $expectedCount = 180
+        $expectedCount = 181
     }
     $testOutput = & $adbExecutable -s $Device shell am instrument -w -r -e disableAnalytics true -e updateNetwork ($IncludeNetwork.IsPresent.ToString().ToLowerInvariant()) -e class $testClasses com.example.lyricsflow.test/androidx.test.runner.AndroidJUnitRunner
     $runnerExit = $LASTEXITCODE

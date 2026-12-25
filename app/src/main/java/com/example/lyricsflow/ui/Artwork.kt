@@ -23,8 +23,34 @@ import androidx.compose.ui.unit.dp
 import com.example.lyricsflow.core.ScreenState
 import com.example.lyricsflow.core.ThemeSpec
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private object CustomBackgroundCache {
+    private var revision = -1
+    private var modified = -1L
+    private var size = -1L
+    private var bitmap = WeakReference<Bitmap>(null)
+
+    @Synchronized
+    fun getOrLoad(file: File, imageRevision: Int): Bitmap? {
+        if (!file.exists()) {
+            bitmap.clear()
+            return null
+        }
+        val m = file.lastModified()
+        val s = file.length()
+        val cached = bitmap.get()?.takeUnless { it.isRecycled }
+        if (cached != null && revision == imageRevision && modified == m && size == s) return cached
+        return BitmapFactory.decodeFile(file.path)?.also {
+            revision = imageRevision
+            modified = m
+            size = s
+            bitmap = WeakReference(it)
+        }
+    }
+}
 
 @Composable
 fun SongArt(
@@ -57,8 +83,7 @@ fun LyricBackground(
             value =
                 if (s.prefs.background == "custom")
                     withContext(Dispatchers.IO) {
-                        val f = File(context.filesDir, "background.jpg")
-                        if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+                        CustomBackgroundCache.getOrLoad(File(context.filesDir, "background.jpg"), s.imageRevision)
                     }
                 else null
         }

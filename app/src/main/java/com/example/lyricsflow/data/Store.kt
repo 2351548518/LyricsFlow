@@ -17,6 +17,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class Store(context: Context, name: String = "lyricsflow.db") : SQLiteOpenHelper(context, name, null, 2) {
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        // WAL lets reads (e.g. Library / backup previews) proceed during cache writes and evictions.
+        db.enableWriteAheadLogging()
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE entries (kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(kind,id))"

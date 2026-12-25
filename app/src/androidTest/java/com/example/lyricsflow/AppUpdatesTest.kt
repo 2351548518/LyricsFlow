@@ -92,6 +92,39 @@ class AppUpdatesTest {
         assertFalse(file.exists())
     }
 
+    @Test fun stalledUpdateDownloadCancelsPromptlyAndDisconnects() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "update-stalled-cancel-test.apk")
+        val release = UpdateRelease.parse(metadata(content = ByteArray(1024)))
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val released = java.util.concurrent.CountDownLatch(1)
+        val disconnected = java.util.concurrent.CountDownLatch(1)
+        val stalled = object : HttpURLConnection(URL(release.url)) {
+            override fun connect() {}
+            override fun usingProxy() = false
+            override fun disconnect() { disconnected.countDown() }
+            override fun getResponseCode(): Int {
+                entered.countDown()
+                while (true) try { released.await(); break } catch (_: InterruptedException) {}
+                return 200
+            }
+            override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getContentLengthLong() = release.bytes
+        }
+        try {
+            val job = launch(Dispatchers.Default) {
+                ReleaseDownloads(open = { stalled }).download(release, file) {}
+            }
+            assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            withTimeout(1000) { job.cancelAndJoin() }
+            assertTrue(disconnected.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(file.exists())
+        } finally {
+            released.countDown()
+            file.delete()
+        }
+    }
+
     @Test fun apiRateLimitFallsBackToOfficialLatestAndChecksumFile() = runBlocking {
         val expected = UpdateRelease.parse(metadata())
         val checksum = "${expected.sha256}  LyricsFlow-v${expected.version}.apk\n".toByteArray()

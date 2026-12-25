@@ -241,11 +241,13 @@ class PlaybackMonitor(
         cancelArtwork()
         artworkRequest = request
         artworkJob = artworkScope.launch {
+            // Reuse one fresh controller across retries instead of creating a new Binder proxy each time.
+            val freshController = MediaController(context, c.sessionToken)
             for (wait in listOf(0L, 700L, 2000L, 5000L, 12000L)) {
                 delay(wait)
                 if (selected?.sessionToken != request.first) return@launch
                 // A retained controller can cache metadata if a player misses its callback.
-                val snapshot = MediaController(context, c.sessionToken).metadata
+                val snapshot = freshController.metadata
                 if (PlayerMetadata.track(c.packageName, snapshot)?.key != track.key) return@launch
                 suspend fun attempt(block: suspend () -> android.graphics.Bitmap?): android.graphics.Bitmap? = try {
                     block()?.takeIf(ArtworkQuality::usable)

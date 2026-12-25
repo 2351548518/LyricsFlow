@@ -2,7 +2,7 @@
 
 首个正式版：**v1.0.0**，`versionCode = 1`，包名保持 `com.example.lyricsflow`。后续每次发行递增 versionCode，始终沿用首次发布的正式签名。
 
-当前正式版本为 **v1.1.1**（`versionCode = 12`），加入繁简中文检索，改进横屏阅读、动效请求和备份兼容性。脚本使用首版正式签名，按构建版本生成对应的 `dist/v<版本>/`。
+当前正式版本为 **v1.1.2**（`versionCode = 13`），优化逐字描边缓存、背景解码缓存、数据库 WAL 与零分配统计、统一可取消 HTTP 层、更新下载取消、自动匹配超时预算、悬浮字号与主题校验一致性，并拆分大体积 UI 文件。脚本使用首版正式签名，按构建版本生成对应的 `dist/v<版本>/`。
 
 ## 应用内更新发布约定
 
@@ -55,7 +55,7 @@ Release 构建启用 R8 优化与压缩，并禁用 Gradle 配置缓存，避免
 - `LyricsFlow-signing-certificate.cer`：仅含公钥的签名证书，用于核验，无需安装到手机。
 - `signature.txt`、`apk-metadata.txt`：本地校验证据。
 
-`dist/`、私钥文件和凭据文件均被 Git 忽略。从实际构建的提交创建并推送新的 `v<versionName>` 标签，保留历史标签。发布说明使用 `docs/releases/v<versionName>.md`，例如 [v1.1.1](./releases/v1.1.1.md)。先检查草稿及附件，再公开发布。
+`dist/`、私钥文件和凭据文件均被 Git 忽略。从实际构建的提交创建并推送新的 `v<versionName>` 标签，保留历史标签。发布说明使用 `docs/releases/v<versionName>.md`，例如 [v1.1.2](./releases/v1.1.2.md)。先检查草稿及附件，再公开发布。
 
 ```powershell
 $buildFile = Get-Content -Raw app/build.gradle.kts

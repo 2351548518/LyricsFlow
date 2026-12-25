@@ -5,10 +5,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,56 +23,24 @@ internal class LrcHttp(
     private val timeoutMs: Long = 8500,
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : LrcTransport {
-    private companion object {
-        val workers =
-            Executors.newFixedThreadPool(2) {
-                Thread(it, "LRCLIB-request").apply { isDaemon = true }
-            }
-        val disconnects =
-            Executors.newFixedThreadPool(2) {
-                Thread(it, "LRCLIB-disconnect").apply { isDaemon = true }
-            }
-    }
-
     override suspend fun get(path: String): JSONObject {
         require(path.startsWith("/api/") && !path.contains("\r") && !path.contains("\n"))
         try {
-            return withTimeout(timeoutMs) {
-                suspendCancellableCoroutine { continuation ->
-                    val connection = AtomicReference<HttpURLConnection>()
-                    val future = workers.submit {
-                        var c: HttpURLConnection? = null
-                        try {
-                            c = open(URL("https://lrclib.net$path"))
-                            connection.set(c)
-                            if (!continuation.isActive) throw java.io.InterruptedIOException()
-                            c.connectTimeout = 4000
-                            c.readTimeout = 6000
-                            c.instanceFollowRedirects = false
-                            c.setRequestProperty("User-Agent", "LyricsFlow/1.0 Android")
-                            c.setRequestProperty("Accept", "application/json")
-                            val code = c.responseCode
-                            if (code !in 200..299)
-                                throw LrcFailure(code, retryAfter(c.getHeaderField("Retry-After")))
-                            val raw =
-                                c.inputStream
-                                    .use { String(it.readBytesLimited(4_000_000), Charsets.UTF_8) }
-                                    .trim()
-                            val json =
-                                if (raw.startsWith("[")) JSONObject().put("items", JSONArray(raw))
-                                else JSONObject(raw)
-                            continuation.resume(json)
-                        } catch (e: Exception) {
-                            continuation.resumeWithException(e)
-                        } finally {
-                            c?.disconnect()
-                        }
-                    }
-                    continuation.invokeOnCancellation {
-                        future.cancel(true)
-                        connection.get()?.let { c -> disconnects.execute { c.disconnect() } }
-                    }
-                }
+            return CancellableHttp.execute(timeoutMs, URL("https://lrclib.net$path"), open) { c, _ ->
+                c.connectTimeout = 4000
+                c.readTimeout = 6000
+                c.instanceFollowRedirects = false
+                c.setRequestProperty("User-Agent", "LyricsFlow/1.0 Android")
+                c.setRequestProperty("Accept", "application/json")
+                val code = c.responseCode
+                if (code !in 200..299)
+                    throw LrcFailure(code, retryAfter(c.getHeaderField("Retry-After")))
+                val raw =
+                    c.inputStream
+                        .use { String(it.readBytesLimited(4_000_000), Charsets.UTF_8) }
+                        .trim()
+                if (raw.startsWith("[")) JSONObject().put("items", JSONArray(raw))
+                else JSONObject(raw)
             }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()

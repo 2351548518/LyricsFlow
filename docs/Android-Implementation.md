@@ -1,6 +1,6 @@
 # Android 实现与运行说明
 
-2026-12-14 更新。当前版本见 [v1.1.1 发行说明](./releases/v1.1.1.md)。工程包名为 `com.example.lyricsflow`，最低 API 24，编译和目标 API 37。签名、打包及发布流程见 [发行维护说明](./Release.md)。
+2026-12-25 更新。当前版本见 [v1.1.2 发行说明](./releases/v1.1.2.md)。工程包名为 `com.example.lyricsflow`，最低 API 24，编译和目标 API 37。签名、打包及发布流程见 [发行维护说明](./Release.md)。
 
 ## 运行
 
